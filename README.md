@@ -5,6 +5,10 @@ provides bot status cards, `/start` and message charts, error counts, and a
 recent-event feed. It does not collect Telegram user IDs, usernames, or message
 contents.
 
+The next planned analytics extension is an aggregate `/start`-to-activity
+conversion rate using per-bot HMAC pseudonyms. That feature is specified in
+[docs/design.md](docs/design.md) and is not implemented yet.
+
 ## Run with Docker Compose
 
 1. Copy `.env.example` to `.env`.
