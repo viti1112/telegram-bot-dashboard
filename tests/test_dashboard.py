@@ -55,6 +55,8 @@ def post_event(
         "bot_id": "bot-a",
         "event_type": event_type,
     }
+    if event_type in {"start", "command", "button"}:
+        payload["user_key"] = "a" * 64
     if event_type == "error":
         payload["error_type"] = "database_timeout"
     if extra:
@@ -93,7 +95,8 @@ def test_ingestion_and_dashboard_aggregates_events(client: TestClient):
     assert "Start events" in response.text
     assert "database_timeout" in response.text
     assert "status-online" in response.text
-    assert "Counts are event totals, not unique users." in response.text
+    assert "Mature activity rate" in response.text
+    assert "a" * 64 not in response.text
     assert response.text.count("<polyline") == 4
 
 
@@ -109,7 +112,7 @@ def test_ingestion_rejects_bad_tokens_and_user_data(client: TestClient):
 
 
 def test_stale_heartbeat_marks_bot_offline(client: TestClient):
-    stale_time = (datetime.now(UTC) - timedelta(minutes=4)).isoformat()
+    stale_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
     response = post_event(
         client,
         "heartbeat",
@@ -118,8 +121,47 @@ def test_stale_heartbeat_marks_bot_offline(client: TestClient):
     assert response.status_code == 202
 
     sign_in(client)
-    dashboard = client.get("/")
+    dashboard = client.get("/?days=7")
     assert "status-offline" in dashboard.text
+
+
+def test_provisional_only_bot_is_not_shown_as_zero_percent_mature(client: TestClient):
+    assert post_event(client, "start").status_code == 202
+    sign_in(client)
+
+    dashboard = client.get("/")
+
+    assert "No mature start cohorts yet." in dashboard.text
+    assert "0.0%</strong>" not in dashboard.text
+
+
+def test_activity_event_requires_hmac_key(client: TestClient):
+    response = client.post(
+        "/api/events",
+        headers={"Authorization": "Bearer " + "a" * 48},
+        json={
+            "event_id": str(uuid.uuid4()),
+            "bot_id": "bot-a",
+            "event_type": "start",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid request"}
+
+
+def test_non_activity_event_rejects_hmac_key(client: TestClient):
+    response = client.post(
+        "/api/events",
+        headers={"Authorization": "Bearer " + "a" * 48},
+        json={
+            "event_id": str(uuid.uuid4()),
+            "bot_id": "bot-a",
+            "event_type": "heartbeat",
+            "user_key": "a" * 64,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid request"}
 
 
 def test_login_rejects_invalid_password(client: TestClient):

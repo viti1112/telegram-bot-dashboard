@@ -58,6 +58,10 @@ Mark a bot offline after three missed heartbeats at 60-second intervals. Keep
 the Docker configuration portable across the intended hosts. Require HTTPS
 when the dashboard is exposed outside a trusted local network.
 
+Bot health state is maintained separately from the retained event history so
+the selected graph period cannot make a stale bot appear unknown. Expired
+events are purged periodically; queries and cleanup use timestamp indexes.
+
 ### Activity cohort rules
 
 For each bot and cohort date, count a pseudonymous user once at their first
@@ -76,6 +80,7 @@ This is pseudonymization, not anonymization.
 
 - Verify time-bucket counts and timezone display.
 - Verify heartbeat staleness changes bot status.
+- Verify bot status is independent of the selected graph period.
 - Verify invalid bot secrets and unauthenticated dashboard access are rejected.
 - Verify data survives container restart and expired events are removed.
 - Verify repeated `/start` events deduplicate by `user_key`.
@@ -97,3 +102,4 @@ This is pseudonymization, not anonymization.
 | Require a UUID event ID for ingestion | Accept at-least-once duplicate counts | Makes bounded retries idempotent without identifying users. |
 | Best-effort, background telemetry | Block bot on dashboard failure | Monitoring must not disrupt bot functionality. |
 | 30-day event retention and 60-second heartbeat | Longer retention; different interval | Reasonable initial defaults for the stated scale; adjustable later. |
+| Keep bot status outside expiring event rows | Recompute status from only the selected chart range | Preserves the last heartbeat and avoids period-dependent status. |

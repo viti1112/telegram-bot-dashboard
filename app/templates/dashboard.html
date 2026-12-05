@@ -60,6 +60,70 @@
       <article class="panel metric"><span>Messages</span><strong>{{ total_messages }}</strong></article>
     </section>
 
+    <section class="panel activity-panel">
+      <div class="panel-heading">
+        <div><p class="eyebrow">ENGAGEMENT</p><h2>Activity after /start</h2></div>
+        <span class="muted">30-day cohort window · per bot</span>
+      </div>
+      <div class="activity-kpis">
+        <article class="activity-kpi activity-rate">
+          <span>Mature activity rate</span>
+          {% if activity.mature.rate is not none %}
+          <strong>{{ "%.1f"|format(activity.mature.rate) }}%</strong>
+          {% else %}
+          <strong>—</strong>
+          {% endif %}
+          <small>{{ activity.mature.activated }} active / {{ activity.mature.started }} started</small>
+        </article>
+        <article class="activity-kpi">
+          <span>Started, no command/button</span>
+          <strong>{{ activity.mature.start_only }}</strong>
+          <small>Among mature cohorts</small>
+        </article>
+        <article class="activity-kpi activity-provisional">
+          <span>Recent · provisional</span>
+          <strong>
+            {% if activity.provisional.rate is not none %}
+            {{ "%.1f"|format(activity.provisional.rate) }}%
+            {% else %}
+            —
+            {% endif %}
+          </strong>
+          <small>{{ activity.provisional.activated }} active so far / {{ activity.provisional.started }} started</small>
+        </article>
+      </div>
+      <div class="activity-breakdown">
+        <span>Mature command users: <strong>{{ activity.mature.command_users }}</strong></span>
+        <span>Mature button users: <strong>{{ activity.mature.button_users }}</strong></span>
+        <span class="muted">Counts can overlap when a user did both.</span>
+      </div>
+      <div class="activity-chart-grid">
+        <article class="activity-chart-card">
+          <div class="panel-heading"><div><p class="eyebrow">MATURE COHORTS</p><h3>7-day activation rate by start date</h3></div></div>
+          {% set chart = activity_chart %}
+          {% include "line_chart.html" with context %}
+          <p class="chart-note">Only users with a complete seven-day observation window are included.</p>
+        </article>
+        <article class="activity-chart-card">
+          <div class="panel-heading"><div><p class="eyebrow">BY BOT</p><h3>Mature activity rate</h3></div></div>
+          {% if activity_bars %}
+          <div class="bars">
+            {% for item in activity_bars %}
+            <div class="bar-row">
+              <span class="bar-label">{{ item.label }}</span>
+              <div class="bar-track"><span style="width: {{ item.width }}%"></span></div>
+              <strong>{{ "%.1f"|format(item.value) }}%</strong>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="empty-state">No mature start cohorts yet.</p>
+          {% endif %}
+        </article>
+      </div>
+      <p class="chart-note">All-bot totals sum bot-level users; the same person using multiple bots may be counted once per bot.</p>
+    </section>
+
     <section class="chart-grid">
       <article class="panel chart-panel">
         <div class="panel-heading"><div><p class="eyebrow">ACQUISITION</p><h2>/start events</h2></div></div>
@@ -127,7 +191,7 @@
         {% endif %}
       </article>
     </section>
-    <p class="footnote">Counts are event totals, not unique users. Message contents and user identifiers are not collected.</p>
+    <p class="footnote">Engagement uses per-bot HMAC pseudonyms. Raw Telegram IDs, usernames, and message contents are not stored.</p>
   </main>
 </body>
 </html>

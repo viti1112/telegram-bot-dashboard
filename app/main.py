@@ -17,14 +17,15 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, select, text
+from sqlalchemy import case, delete, func, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from app.charts import comparison_bars, line_chart
 from app.config import Settings
-from app.db import Base, create_database
-from app.models import Event
+from app.analytics import build_activity_report
+from app.db import create_database, ensure_schema
+from app.models import BotState, Event
 from app.security import (
     SESSION_TTL_SECONDS,
     create_session,
@@ -35,7 +36,17 @@ from app.security import (
 )
 
 
-EVENT_TYPES = {"start", "message_in", "message_out", "error", "heartbeat"}
+EVENT_TYPES = {
+    "start",
+    "command",
+    "button",
+    "message_in",
+    "message_out",
+    "error",
+    "heartbeat",
+}
+USER_ACTIVITY_EVENT_TYPES = {"start", "command", "button"}
+USER_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 ERROR_TYPE_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 RETENTION_DAYS = 30
 HEARTBEAT_TIMEOUT_SECONDS = 180
@@ -51,6 +62,7 @@ class EventPayload(BaseModel):
     event_type: str
     occurred_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     error_type: str | None = Field(default=None, max_length=80)
+    user_key: str | None = None
 
     @model_validator(mode="after")
     def validate_event(self) -> EventPayload:
@@ -61,6 +73,11 @@ class EventPayload(BaseModel):
                 raise ValueError("Errors require a short error_type category")
         elif self.error_type is not None:
             raise ValueError("error_type is only valid for error events")
+        if self.event_type in USER_ACTIVITY_EVENT_TYPES:
+            if not self.user_key or not USER_KEY_PATTERN.fullmatch(self.user_key):
+                raise ValueError("User activity events require a 64-character HMAC key")
+        elif self.user_key is not None:
+            raise ValueError("user_key is only valid for user activity events")
         return self
 
 
@@ -87,6 +104,36 @@ def _purge_expired(db_session, now: datetime) -> None:
     db_session.commit()
 
 
+def _initialize_bot_states(session_factory, bot_ids: list[str]) -> None:
+    db_session = session_factory()
+    try:
+        for bot_id in bot_ids:
+            state = db_session.get(BotState, bot_id)
+            if state is not None:
+                continue
+            last_event_at, last_heartbeat_at = db_session.execute(
+                select(
+                    func.max(Event.occurred_at),
+                    func.max(
+                        case(
+                            (Event.event_type == "heartbeat", Event.occurred_at),
+                            else_=None,
+                        )
+                    ),
+                ).where(Event.bot_id == bot_id)
+            ).one()
+            db_session.add(
+                BotState(
+                    bot_id=bot_id,
+                    last_event_at=last_event_at,
+                    last_heartbeat_at=last_heartbeat_at,
+                )
+            )
+        db_session.commit()
+    finally:
+        db_session.close()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or Settings.from_env()
     engine, session_factory = create_database(app_settings.database_url)
@@ -94,7 +141,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         app_settings.validate()
-        Base.metadata.create_all(engine)
+        ensure_schema(engine)
+        _initialize_bot_states(session_factory, sorted(app_settings.bot_tokens))
         cleanup_session = session_factory()
         try:
             _purge_expired(cleanup_session, datetime.now(UTC))
@@ -267,13 +315,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         db_session = session_factory()
         try:
-            _purge_expired(db_session, now)
+            state = db_session.scalar(
+                select(BotState)
+                .where(BotState.bot_id == payload.bot_id)
+                .with_for_update()
+            )
+            if state is None:
+                state = BotState(bot_id=payload.bot_id)
+                db_session.add(state)
+            if state.last_event_at is None or _as_utc(state.last_event_at) < occurred_at:
+                state.last_event_at = occurred_at
+            if (
+                payload.event_type == "heartbeat"
+                and (
+                    state.last_heartbeat_at is None
+                    or _as_utc(state.last_heartbeat_at) < occurred_at
+                )
+            ):
+                state.last_heartbeat_at = occurred_at
             db_session.add(
                 Event(
                     event_id=str(payload.event_id),
                     bot_id=payload.bot_id,
                     event_type=payload.event_type,
                     error_type=payload.error_type,
+                    user_key=payload.user_key,
                     occurred_at=occurred_at,
                 )
             )
@@ -292,6 +358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     existing.bot_id != payload.bot_id
                     or existing.event_type != payload.event_type
                     or existing.error_type != payload.error_type
+                    or existing.user_key != payload.user_key
                 ):
                     return JSONResponse(
                         status_code=409,
@@ -332,13 +399,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         db_session = session_factory()
         try:
-            _purge_expired(db_session, now)
             events = list(
                 db_session.scalars(
                     select(Event)
                     .where(Event.occurred_at >= start_utc)
                     .order_by(Event.occurred_at.desc())
                 )
+            )
+            bot_states = {
+                state.bot_id: state
+                for state in db_session.scalars(
+                    select(BotState).where(
+                        BotState.bot_id.in_(app_settings.bot_tokens)
+                    )
+                )
+            }
+            activity = build_activity_report(
+                db_session,
+                now,
+                app_settings.display_timezone,
+                selected_bot=bot,
             )
         finally:
             db_session.close()
@@ -351,22 +431,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for event_type in ("start", "error", "message_in", "message_out")
         }
         starts_by_bot: Counter[str] = Counter()
-        last_heartbeat: dict[str, datetime] = {}
-        last_event: dict[str, datetime] = {}
         recent_events: list[dict[str, str]] = []
         error_types: Counter[str] = Counter()
 
         for event in events:
-            event_time = _as_utc(event.occurred_at)
-            previous_event = last_event.get(event.bot_id)
-            if previous_event is None or event_time > previous_event:
-                last_event[event.bot_id] = event_time
             if event.event_type == "start":
                 starts_by_bot[event.bot_id] += 1
-            if event.event_type == "heartbeat":
-                previous_heartbeat = last_heartbeat.get(event.bot_id)
-                if previous_heartbeat is None or event_time > previous_heartbeat:
-                    last_heartbeat[event.bot_id] = event_time
 
         for event in selected_events:
             local_date = _as_utc(event.occurred_at).astimezone(timezone).date()
@@ -393,7 +463,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         bot_cards = []
         for bot_id in sorted(app_settings.bot_tokens):
-            heartbeat = last_heartbeat.get(bot_id)
+            state = bot_states.get(bot_id)
+            heartbeat = _as_utc(state.last_heartbeat_at) if state and state.last_heartbeat_at else None
             status = (
                 "unknown"
                 if heartbeat is None
@@ -403,7 +474,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     else "offline"
                 )
             )
-            latest = last_event.get(bot_id)
+            latest = _as_utc(state.last_event_at) if state and state.last_event_at else None
             bot_cards.append(
                 {
                     "bot_id": bot_id,
@@ -443,6 +514,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 "outbound_chart": line_chart(
                     list(zip(day_labels, counts["message_out"]))
+                ),
+                "activity": activity,
+                "activity_chart": line_chart(
+                    [
+                        (row["label"], row["rate"] or 0)
+                        for row in activity["daily"]
+                        if row["started"] > 0
+                    ],
+                    max_scale=100,
+                    has_data=activity["mature_has_data"],
+                ),
+                "activity_bars": comparison_bars(
+                    [
+                        (row["bot_id"], row["rate"] or 0)
+                        for row in activity["by_bot"]
+                        if row["started"] > 0
+                    ],
+                    max_scale=100,
                 ),
                 "bot_bars": comparison_bars(
                     [

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -19,3 +19,19 @@ def create_database(database_url: str) -> tuple[Engine, sessionmaker]:
 
     engine = create_engine(database_url, **options)
     return engine, sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def ensure_schema(engine: Engine) -> None:
+    Base.metadata.create_all(engine)
+
+    from app.models import Event
+
+    columns = {column["name"] for column in inspect(engine).get_columns("events")}
+    if "user_key" not in columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE events ADD COLUMN user_key VARCHAR(64)")
+            )
+
+    for index in Event.__table__.indexes:
+        index.create(bind=engine, checkfirst=True)

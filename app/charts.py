@@ -3,7 +3,12 @@ from __future__ import annotations
 from typing import Sequence
 
 
-def line_chart(values: Sequence[tuple[str, int]]) -> dict[str, object]:
+def line_chart(
+    values: Sequence[tuple[str, int | float]],
+    *,
+    max_scale: int | float | None = None,
+    has_data: bool | None = None,
+) -> dict[str, object]:
     if not values:
         return {
             "points": "",
@@ -12,13 +17,12 @@ def line_chart(values: Sequence[tuple[str, int]]) -> dict[str, object]:
             "has_data": False,
         }
 
-    width = 720
     left = 44
     right = 704
     top = 18
     bottom = 176
     max_value = max((value for _, value in values), default=0)
-    scale = max(max_value, 1)
+    scale = max(max_value if max_scale is None else max_scale, 1)
     denominator = max(len(values) - 1, 1)
 
     plotted = []
@@ -39,16 +43,20 @@ def line_chart(values: Sequence[tuple[str, int]]) -> dict[str, object]:
         "points": " ".join(f"{point['x']},{point['y']}" for point in plotted),
         "ticks": [plotted[index] for index in tick_indices],
         "scale_ticks": [
-            {"y": top, "value": max_value},
-            {"y": (top + bottom) / 2, "value": round(max_value / 2)},
+            {"y": top, "value": scale},
+            {"y": (top + bottom) / 2, "value": round(scale / 2)},
             {"y": bottom, "value": 0},
         ],
-        "has_data": any(value for _, value in values),
+        "has_data": any(value for _, value in values) if has_data is None else has_data,
     }
 
 
-def comparison_bars(values: Sequence[tuple[str, int]]) -> list[dict[str, object]]:
-    maximum = max((value for _, value in values), default=0)
+def comparison_bars(
+    values: Sequence[tuple[str, int | float]],
+    *,
+    max_scale: int | float | None = None,
+) -> list[dict[str, object]]:
+    maximum = max_scale or max((value for _, value in values), default=0)
     return [
         {
             "label": label,
