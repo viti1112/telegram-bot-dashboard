@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
+import logging
 import re
 import secrets
 from collections import Counter
@@ -27,6 +29,7 @@ from app.analytics import build_activity_report
 from app.db import create_database, ensure_schema
 from app.models import BotState, Event
 from app.security import (
+    LoginRateLimiter,
     SESSION_TTL_SECONDS,
     create_session,
     credentials_match,
@@ -52,6 +55,7 @@ RETENTION_DAYS = 30
 HEARTBEAT_TIMEOUT_SECONDS = 180
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 STATIC_DIRECTORY = Path(__file__).parent / "static"
+LOGGER = logging.getLogger(__name__)
 
 
 class EventPayload(BaseModel):
@@ -104,12 +108,35 @@ def _purge_expired(db_session, now: datetime) -> None:
     db_session.commit()
 
 
+def _purge_expired_safely(session_factory, now: datetime) -> bool:
+    db_session = session_factory()
+    try:
+        _purge_expired(db_session, now)
+    except SQLAlchemyError:
+        LOGGER.exception("Failed to purge expired events; will retry next cycle")
+        return False
+    finally:
+        db_session.close()
+    return True
+
+
 def _initialize_bot_states(session_factory, bot_ids: list[str]) -> None:
     db_session = session_factory()
+    now = datetime.now(UTC)
     try:
         for bot_id in bot_ids:
             state = db_session.get(BotState, bot_id)
             if state is not None:
+                if (
+                    state.last_event_at is not None
+                    and _as_utc(state.last_event_at) > now
+                ):
+                    state.last_event_at = now
+                if (
+                    state.last_heartbeat_at is not None
+                    and _as_utc(state.last_heartbeat_at) > now
+                ):
+                    state.last_heartbeat_at = now
                 continue
             last_event_at, last_heartbeat_at = db_session.execute(
                 select(
@@ -122,6 +149,10 @@ def _initialize_bot_states(session_factory, bot_ids: list[str]) -> None:
                     ),
                 ).where(Event.bot_id == bot_id)
             ).one()
+            if last_event_at is not None:
+                last_event_at = min(_as_utc(last_event_at), now)
+            if last_heartbeat_at is not None:
+                last_heartbeat_at = min(_as_utc(last_heartbeat_at), now)
             db_session.add(
                 BotState(
                     bot_id=bot_id,
@@ -152,11 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def cleanup_expired_events() -> None:
             while True:
                 await asyncio.sleep(60 * 60)
-                db_session = session_factory()
-                try:
-                    _purge_expired(db_session, datetime.now(UTC))
-                finally:
-                    db_session.close()
+                _purge_expired_safely(session_factory, datetime.now(UTC))
 
         cleanup_task = asyncio.create_task(cleanup_expired_events())
         try:
@@ -178,6 +205,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
     app.state.settings = app_settings
     app.state.session_factory = session_factory
+    login_rate_limiter = LoginRateLimiter()
 
     @app.exception_handler(RequestValidationError)
     async def redact_validation_error(
@@ -236,11 +264,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app_settings.admin_username,
             app_settings.admin_password,
         )
+        client_host = request.client.host if request.client else "unknown"
+        client_key = hmac.new(
+            app_settings.session_secret.encode(),
+            f"login:{client_host}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        retry_after = login_rate_limiter.record_result(
+            client_key, credentials_valid
+        )
+        if retry_after:
+            response = TEMPLATES.TemplateResponse(
+                request=request,
+                name="login.html",
+                context={
+                    "csrf_token": csrf_cookie,
+                    "error": False,
+                    "rate_limited": True,
+                },
+                status_code=429,
+            )
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Retry-After"] = str(retry_after)
+            return response
         if not credentials_valid:
             response = TEMPLATES.TemplateResponse(
                 request=request,
                 name="login.html",
-                context={"csrf_token": csrf_cookie, "error": True},
+                context={
+                    "csrf_token": csrf_cookie,
+                    "error": True,
+                    "rate_limited": False,
+                },
                 status_code=401,
             )
             response.headers["Cache-Control"] = "no-store"
@@ -303,6 +358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         occurred_at = _as_utc(payload.occurred_at)
+        occurred_at_provided = "occurred_at" in payload.model_fields_set
         now = datetime.now(UTC)
         if occurred_at > now + timedelta(minutes=5):
             return JSONResponse(
@@ -315,6 +371,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         db_session = session_factory()
         try:
+            state_timestamp = min(occurred_at, now)
             state = db_session.scalar(
                 select(BotState)
                 .where(BotState.bot_id == payload.bot_id)
@@ -323,16 +380,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if state is None:
                 state = BotState(bot_id=payload.bot_id)
                 db_session.add(state)
-            if state.last_event_at is None or _as_utc(state.last_event_at) < occurred_at:
-                state.last_event_at = occurred_at
+            if (
+                state.last_event_at is None
+                or _as_utc(state.last_event_at) < state_timestamp
+            ):
+                state.last_event_at = state_timestamp
             if (
                 payload.event_type == "heartbeat"
                 and (
                     state.last_heartbeat_at is None
-                    or _as_utc(state.last_heartbeat_at) < occurred_at
+                    or _as_utc(state.last_heartbeat_at) < state_timestamp
                 )
             ):
-                state.last_heartbeat_at = occurred_at
+                state.last_heartbeat_at = state_timestamp
             db_session.add(
                 Event(
                     event_id=str(payload.event_id),
@@ -340,6 +400,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     event_type=payload.event_type,
                     error_type=payload.error_type,
                     user_key=payload.user_key,
+                    occurred_at_provided=occurred_at_provided,
                     occurred_at=occurred_at,
                 )
             )
@@ -359,6 +420,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     or existing.event_type != payload.event_type
                     or existing.error_type != payload.error_type
                     or existing.user_key != payload.user_key
+                    or (
+                        existing.occurred_at_provided is not None
+                        and (
+                            existing.occurred_at_provided
+                            != occurred_at_provided
+                            or (
+                                occurred_at_provided
+                                and _as_utc(existing.occurred_at) != occurred_at
+                            )
+                        )
+                    )
                 ):
                     return JSONResponse(
                         status_code=409,

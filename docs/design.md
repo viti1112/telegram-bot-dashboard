@@ -21,6 +21,8 @@
 - Pseudonymous events are retained for 30 days; this permits up to 23 days of mature cohorts
   in a 30-day report, with the latest seven days shown as provisional.
 - HMAC is computed by each bot with a distinct secret; the secret is not sent to the dashboard.
+- The ingestion API validates the HMAC key's format but cannot prove how the client derived it.
+- Dashboard login allows five failed attempts per client in a rolling 15-minute window.
 
 ## V1 design
 
@@ -52,15 +54,25 @@ separate API secret for each bot and require administrator authentication for
 the dashboard. V1 uses one shared administrator login; it does not provide
 per-admin accounts or audit trails.
 
+For event retries, an explicit `occurred_at` value must be repeated exactly.
+Events without a client-supplied timestamp remain idempotent on retry; the
+database records whether the timestamp was supplied to distinguish these cases.
+Future timestamps may be accepted within clock-skew tolerance but are clamped
+to server time when updating bot liveness state.
+
 Bots send telemetry in the background so collection outages do not block bot
 behavior. Use a bounded retry mechanism and make telemetry drops observable.
 Mark a bot offline after three missed heartbeats at 60-second intervals. Keep
 the Docker configuration portable across the intended hosts. Require HTTPS
 when the dashboard is exposed outside a trusted local network.
+Login throttling stores only an HMAC of the client address in process memory.
+Behind a reverse proxy, trust only its exact addresses for forwarded headers.
+Multi-worker deployments must also enforce throttling at the proxy.
 
 Bot health state is maintained separately from the retained event history so
 the selected graph period cannot make a stale bot appear unknown. Expired
-events are purged periodically; queries and cleanup use timestamp indexes.
+events are purged periodically; database failures are logged and retried on
+the next cleanup cycle. Queries and cleanup use timestamp indexes.
 
 ### Activity cohort rules
 
@@ -74,7 +86,10 @@ at most 23 mature cohort dates.
 
 The HMAC key is per bot and must remain stable while corresponding events are
 retained. Rotating it starts a new pseudonymous identity history for that bot.
-This is pseudonymization, not anonymization.
+The API can only check that `user_key` is 64 lowercase hex characters; it
+cannot verify HMAC derivation without receiving the secret or raw Telegram ID.
+Use the reference client helper and test bot-side instrumentation before
+production. This is pseudonymization, not anonymization.
 
 ### Validation
 
@@ -87,6 +102,10 @@ This is pseudonymization, not anonymization.
 - Verify the seven-day attribution boundary and immature cohort treatment.
 - Verify keys do not link users across bots and are never rendered by the UI.
 - Verify no raw user IDs, usernames, or message bodies are accepted or persisted.
+- Verify failed login throttling, retryable retention cleanup, future-heartbeat
+  clamping, and timestamp-sensitive event-ID idempotency.
+- Verify runtime and development lock files install with hashes and CI scans
+  runtime dependencies for known vulnerabilities.
 
 ## Decision log
 
@@ -103,3 +122,7 @@ This is pseudonymization, not anonymization.
 | Best-effort, background telemetry | Block bot on dashboard failure | Monitoring must not disrupt bot functionality. |
 | 30-day event retention and 60-second heartbeat | Longer retention; different interval | Reasonable initial defaults for the stated scale; adjustable later. |
 | Keep bot status outside expiring event rows | Recompute status from only the selected chart range | Preserves the last heartbeat and avoids period-dependent status. |
+| Clamp future event times in bot state to server time | Let client clock skew extend liveness | Prevents a future-dated heartbeat from keeping a stopped bot online too long. |
+| Persist whether `occurred_at` was supplied | Ignore timestamp differences on duplicate IDs; require timestamps for all events | Preserves optional timestamps and retry idempotency while detecting changed explicit payloads. |
+| Apply in-process login throttling and trust only configured proxy addresses | Trust any forwarded address; rely only on a reverse proxy | Adds a baseline login defense without accepting spoofed forwarding headers. |
+| Keep HMAC derivation in the bot client and document the verification boundary | Send raw IDs or HMAC secrets to the dashboard | Preserves the privacy boundary; client integration must use the shared helper. |

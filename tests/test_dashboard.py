@@ -6,9 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings
-from app.main import create_app
+from app.main import _purge_expired_safely, create_app
+from app.models import BotState
 
 
 @pytest.fixture
@@ -111,6 +113,79 @@ def test_ingestion_rejects_bad_tokens_and_user_data(client: TestClient):
     assert response.json() == {"detail": "Invalid request"}
 
 
+def test_duplicate_event_id_rejects_changed_explicit_timestamp(client: TestClient):
+    event_id = str(uuid.uuid4())
+    occurred_at = datetime.now(UTC).isoformat()
+    assert post_event(
+        client,
+        "start",
+        event_id=event_id,
+        extra={"occurred_at": occurred_at},
+    ).status_code == 202
+
+    retry = post_event(
+        client,
+        "start",
+        event_id=event_id,
+        extra={
+            "occurred_at": (
+                datetime.fromisoformat(occurred_at) + timedelta(seconds=1)
+            ).isoformat()
+        },
+    )
+
+    assert retry.status_code == 409
+
+
+def test_future_heartbeat_does_not_advance_liveness_state(client: TestClient):
+    future_time = (datetime.now(UTC) + timedelta(minutes=4)).isoformat()
+    response = post_event(
+        client,
+        "heartbeat",
+        extra={"occurred_at": future_time},
+    )
+    assert response.status_code == 202
+
+    db_session = client.app.state.session_factory()
+    try:
+        state = db_session.get(BotState, "bot-a")
+        assert state is not None
+        last_heartbeat = state.last_heartbeat_at
+        assert last_heartbeat is not None
+        if last_heartbeat.tzinfo is None:
+            last_heartbeat = last_heartbeat.replace(tzinfo=UTC)
+        assert last_heartbeat <= datetime.now(UTC) + timedelta(seconds=1)
+    finally:
+        db_session.close()
+
+
+def test_periodic_cleanup_retries_after_database_error(
+    client: TestClient, monkeypatch, caplog
+):
+    import app.main as main_module
+
+    original_purge = main_module._purge_expired
+    attempts = 0
+
+    def fail_once(db_session, now):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise SQLAlchemyError("temporary database failure")
+        original_purge(db_session, now)
+
+    monkeypatch.setattr(main_module, "_purge_expired", fail_once)
+
+    assert not _purge_expired_safely(
+        client.app.state.session_factory, datetime.now(UTC)
+    )
+    assert _purge_expired_safely(
+        client.app.state.session_factory, datetime.now(UTC)
+    )
+    assert attempts == 2
+    assert "will retry next cycle" in caplog.text
+
+
 def test_stale_heartbeat_marks_bot_offline(client: TestClient):
     stale_time = (datetime.now(UTC) - timedelta(days=8)).isoformat()
     response = post_event(
@@ -180,3 +255,29 @@ def test_login_rejects_invalid_password(client: TestClient):
     assert response.status_code == 401
     assert "Sign-in failed" in response.text
     assert client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_login_rate_limits_repeated_failures(client: TestClient):
+    page = client.get("/login")
+    csrf_token = re.search(
+        r'name="csrf_token" value="([^"]+)"', page.text
+    ).group(1)
+
+    def attempt(password: str):
+        return client.post(
+            "/login",
+            data={
+                "username": "admin",
+                "password": password,
+                "csrf_token": csrf_token,
+            },
+            follow_redirects=False,
+        )
+
+    for _ in range(5):
+        assert attempt("wrong-password").status_code == 401
+
+    blocked = attempt("wrong-password")
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+    assert "Too many failed sign-in attempts" in blocked.text

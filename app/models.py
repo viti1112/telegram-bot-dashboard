@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, String
+from sqlalchemy import Boolean, DateTime, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -23,6 +23,9 @@ class Event(Base):
     event_type: Mapped[str] = mapped_column(String(16), nullable=False)
     error_type: Mapped[str | None] = mapped_column(String(80))
     user_key: Mapped[str | None] = mapped_column(String(64))
+    occurred_at_provided: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, default=False
+    )
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

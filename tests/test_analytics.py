@@ -160,6 +160,7 @@ def test_legacy_event_table_gets_additive_schema_migration():
     columns = {column["name"] for column in inspector.get_columns("events")}
     indexes = {index["name"] for index in inspector.get_indexes("events")}
     assert "user_key" in columns
+    assert "occurred_at_provided" in columns
     assert "ix_events_user_cohort" in indexes
     assert "ix_events_occurred_at" in indexes
     assert "bot_states" in inspector.get_table_names()

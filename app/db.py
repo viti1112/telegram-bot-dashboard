@@ -27,10 +27,14 @@ def ensure_schema(engine: Engine) -> None:
     from app.models import Event
 
     columns = {column["name"] for column in inspect(engine).get_columns("events")}
-    if "user_key" not in columns:
-        with engine.begin() as connection:
+    with engine.begin() as connection:
+        if "user_key" not in columns:
             connection.execute(
                 text("ALTER TABLE events ADD COLUMN user_key VARCHAR(64)")
+            )
+        if "occurred_at_provided" not in columns:
+            connection.execute(
+                text("ALTER TABLE events ADD COLUMN occurred_at_provided BOOLEAN")
             )
 
     for index in Event.__table__.indexes:
