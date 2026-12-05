@@ -1,0 +1,21 @@
+<div class="chart">
+  {% if chart.has_data %}
+  <svg viewBox="0 0 720 220" role="img" aria-label="Events over time">
+    <line class="grid-line" x1="44" y1="18" x2="704" y2="18"></line>
+    <line class="grid-line" x1="44" y1="97" x2="704" y2="97"></line>
+    <line class="grid-line" x1="44" y1="176" x2="704" y2="176"></line>
+    {% for tick in chart.scale_ticks %}
+    <text class="axis-label" x="36" y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.value }}</text>
+    {% endfor %}
+    <polyline class="chart-line" points="{{ chart.points }}"></polyline>
+    {% for point in chart.ticks %}
+    <circle class="chart-point" cx="{{ point.x }}" cy="{{ point.y }}" r="3">
+      <title>{{ point.label }}: {{ point.value }}</title>
+    </circle>
+    <text class="axis-label" x="{{ point.x }}" y="205" text-anchor="middle">{{ point.label }}</text>
+    {% endfor %}
+  </svg>
+  {% else %}
+  <p class="empty-state">No events in this period.</p>
+  {% endif %}
+</div>

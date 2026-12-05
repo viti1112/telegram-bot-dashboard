@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+
+
+@pytest.fixture
+def client():
+    settings = Settings(
+        database_url="sqlite://",
+        admin_username="admin",
+        admin_password="a-strong-test-password",
+        session_secret="s" * 48,
+        bot_tokens={"bot-a": "a" * 48, "bot-b": "b" * 48},
+        cookie_secure=False,
+    )
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+def sign_in(client: TestClient) -> None:
+    page = client.get("/login")
+    csrf_token = re.search(
+        r'name="csrf_token" value="([^"]+)"', page.text
+    ).group(1)
+    response = client.post(
+        "/login",
+        data={
+            "username": "admin",
+            "password": "a-strong-test-password",
+            "csrf_token": csrf_token,
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+
+def post_event(
+    client: TestClient,
+    event_type: str,
+    *,
+    event_id: str | None = None,
+    token: str = "a" * 48,
+    extra: dict | None = None,
+):
+    payload = {
+        "event_id": event_id or str(uuid.uuid4()),
+        "bot_id": "bot-a",
+        "event_type": event_type,
+    }
+    if event_type == "error":
+        payload["error_type"] = "database_timeout"
+    if extra:
+        payload.update(extra)
+    return client.post(
+        "/api/events",
+        json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+def test_dashboard_requires_login_and_health_is_public(client: TestClient):
+    assert client.get("/healthz").json() == {"status": "ok"}
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_ingestion_and_dashboard_aggregates_events(client: TestClient):
+    start_id = str(uuid.uuid4())
+    assert post_event(client, "start", event_id=start_id).status_code == 202
+    assert post_event(client, "error").status_code == 202
+    assert post_event(client, "message_in").status_code == 202
+    assert post_event(client, "message_out").status_code == 202
+    assert post_event(client, "heartbeat").status_code == 202
+
+    # Retried event IDs are accepted but counted only once.
+    assert post_event(client, "start", event_id=start_id).status_code == 202
+    assert (
+        post_event(client, "message_in", event_id=start_id).status_code == 409
+    )
+
+    sign_in(client)
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Start events" in response.text
+    assert "database_timeout" in response.text
+    assert "status-online" in response.text
+    assert "Counts are event totals, not unique users." in response.text
+    assert response.text.count("<polyline") == 4
+
+
+def test_ingestion_rejects_bad_tokens_and_user_data(client: TestClient):
+    assert post_event(client, "start", token="wrong").status_code == 401
+    response = post_event(
+        client,
+        "start",
+        extra={"user_id": 123456, "message_text": "private text"},
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid request"}
+
+
+def test_stale_heartbeat_marks_bot_offline(client: TestClient):
+    stale_time = (datetime.now(UTC) - timedelta(minutes=4)).isoformat()
+    response = post_event(
+        client,
+        "heartbeat",
+        extra={"occurred_at": stale_time},
+    )
+    assert response.status_code == 202
+
+    sign_in(client)
+    dashboard = client.get("/")
+    assert "status-offline" in dashboard.text
+
+
+def test_login_rejects_invalid_password(client: TestClient):
+    page = client.get("/login")
+    csrf_token = re.search(
+        r'name="csrf_token" value="([^"]+)"', page.text
+    ).group(1)
+    response = client.post(
+        "/login",
+        data={
+            "username": "admin",
+            "password": "incorrect-password",
+            "csrf_token": csrf_token,
+        },
+    )
+    assert response.status_code == 401
+    assert "Sign-in failed" in response.text
+    assert client.get("/", follow_redirects=False).status_code == 303

@@ -1,0 +1,465 @@
+from __future__ import annotations
+
+import asyncio
+import hmac
+import re
+import secrets
+from collections import Counter
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, Form, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
+
+from app.charts import comparison_bars, line_chart
+from app.config import Settings
+from app.db import Base, create_database
+from app.models import Event
+from app.security import (
+    SESSION_TTL_SECONDS,
+    create_session,
+    credentials_match,
+    csrf_matches,
+    session_csrf_token,
+    verify_session,
+)
+
+
+EVENT_TYPES = {"start", "message_in", "message_out", "error", "heartbeat"}
+ERROR_TYPE_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+RETENTION_DAYS = 30
+HEARTBEAT_TIMEOUT_SECONDS = 180
+TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
+STATIC_DIRECTORY = Path(__file__).parent / "static"
+
+
+class EventPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: UUID
+    bot_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    event_type: str
+    occurred_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
+    error_type: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_event(self) -> EventPayload:
+        if self.event_type not in EVENT_TYPES:
+            raise ValueError("Unsupported event type")
+        if self.event_type == "error":
+            if not self.error_type or not ERROR_TYPE_PATTERN.fullmatch(self.error_type):
+                raise ValueError("Errors require a short error_type category")
+        elif self.error_type is not None:
+            raise ValueError("error_type is only valid for error events")
+        return self
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _session_is_valid(request: Request, settings: Settings) -> bool:
+    return verify_session(
+        request.cookies.get("dashboard_session"),
+        settings.admin_username,
+        settings.session_secret,
+    )
+
+
+def _purge_expired(db_session, now: datetime) -> None:
+    db_session.execute(
+        delete(Event).where(
+            Event.occurred_at < now - timedelta(days=RETENTION_DAYS)
+        )
+    )
+    db_session.commit()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    app_settings = settings or Settings.from_env()
+    engine, session_factory = create_database(app_settings.database_url)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        app_settings.validate()
+        Base.metadata.create_all(engine)
+        cleanup_session = session_factory()
+        try:
+            _purge_expired(cleanup_session, datetime.now(UTC))
+        finally:
+            cleanup_session.close()
+
+        async def cleanup_expired_events() -> None:
+            while True:
+                await asyncio.sleep(60 * 60)
+                db_session = session_factory()
+                try:
+                    _purge_expired(db_session, datetime.now(UTC))
+                finally:
+                    db_session.close()
+
+        cleanup_task = asyncio.create_task(cleanup_expired_events())
+        try:
+            yield
+        finally:
+            cleanup_task.cancel()
+            try:
+                await cleanup_task
+            except asyncio.CancelledError:
+                pass
+            engine.dispose()
+
+    app = FastAPI(
+        title="Telegram Bot Dashboard",
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
+    app.state.settings = app_settings
+    app.state.session_factory = session_factory
+
+    @app.exception_handler(RequestValidationError)
+    async def redact_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": "Invalid request"})
+
+    @app.get("/healthz")
+    def healthcheck() -> JSONResponse:
+        db_session = session_factory()
+        try:
+            db_session.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            return JSONResponse(
+                status_code=503, content={"status": "unavailable"}
+            )
+        finally:
+            db_session.close()
+        return JSONResponse(content={"status": "ok"})
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request) -> HTMLResponse:
+        if _session_is_valid(request, app_settings):
+            return RedirectResponse("/", status_code=303)
+        csrf_token = secrets.token_urlsafe(32)
+        response = TEMPLATES.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"csrf_token": csrf_token, "error": False},
+        )
+        response.headers["Cache-Control"] = "no-store"
+        response.set_cookie(
+            "login_csrf",
+            csrf_token,
+            httponly=True,
+            secure=app_settings.cookie_secure,
+            samesite="strict",
+            max_age=600,
+        )
+        return response
+
+    @app.post("/login", response_class=HTMLResponse)
+    def login(
+        request: Request,
+        username: str = Form(...),
+        password: str = Form(...),
+        csrf_token: str = Form(...),
+    ) -> HTMLResponse:
+        csrf_cookie = request.cookies.get("login_csrf", "")
+        if not csrf_matches(csrf_cookie, csrf_token):
+            return HTMLResponse("Invalid login request", status_code=400)
+
+        credentials_valid = credentials_match(
+            username,
+            password,
+            app_settings.admin_username,
+            app_settings.admin_password,
+        )
+        if not credentials_valid:
+            response = TEMPLATES.TemplateResponse(
+                request=request,
+                name="login.html",
+                context={"csrf_token": csrf_cookie, "error": True},
+                status_code=401,
+            )
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        response = RedirectResponse("/", status_code=303)
+        response.headers["Cache-Control"] = "no-store"
+        response.delete_cookie("login_csrf", path="/", samesite="strict")
+        response.set_cookie(
+            "dashboard_session",
+            create_session(
+                app_settings.admin_username, app_settings.session_secret
+            ),
+            httponly=True,
+            secure=app_settings.cookie_secure,
+            samesite="lax",
+            max_age=SESSION_TTL_SECONDS,
+            path="/",
+        )
+        return response
+
+    @app.post("/logout")
+    def logout(request: Request, csrf_token: str = Form(...)) -> RedirectResponse:
+        session_cookie = request.cookies.get("dashboard_session", "")
+        if not _session_is_valid(request, app_settings):
+            return RedirectResponse("/login", status_code=303)
+        expected_csrf = session_csrf_token(
+            session_cookie, app_settings.session_secret
+        )
+        if not csrf_matches(expected_csrf, csrf_token):
+            raise HTTPException(status_code=403, detail="Invalid request")
+
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie("dashboard_session", path="/", samesite="lax")
+        return response
+
+    @app.post("/api/events", status_code=202)
+    def ingest_event(
+        payload: EventPayload,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, bool]:
+        if not authorization:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Invalid bot credentials"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        scheme, separator, supplied_token = authorization.partition(" ")
+        expected_token = app_settings.bot_tokens.get(payload.bot_id, "")
+        if (
+            not separator
+            or scheme.lower() != "bearer"
+            or not expected_token
+            or not hmac.compare_digest(supplied_token, expected_token)
+        ):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Invalid bot credentials"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        occurred_at = _as_utc(payload.occurred_at)
+        now = datetime.now(UTC)
+        if occurred_at > now + timedelta(minutes=5):
+            return JSONResponse(
+                status_code=422, content={"detail": "Invalid request"}
+            )
+        if occurred_at < now - timedelta(days=RETENTION_DAYS):
+            return JSONResponse(
+                status_code=422, content={"detail": "Event is outside retention"}
+            )
+
+        db_session = session_factory()
+        try:
+            _purge_expired(db_session, now)
+            db_session.add(
+                Event(
+                    event_id=str(payload.event_id),
+                    bot_id=payload.bot_id,
+                    event_type=payload.event_type,
+                    error_type=payload.error_type,
+                    occurred_at=occurred_at,
+                )
+            )
+            try:
+                db_session.commit()
+            except IntegrityError:
+                db_session.rollback()
+                existing = db_session.scalar(
+                    select(Event).where(
+                        Event.event_id == str(payload.event_id)
+                    )
+                )
+                if existing is None:
+                    raise
+                if (
+                    existing.bot_id != payload.bot_id
+                    or existing.event_type != payload.event_type
+                    or existing.error_type != payload.error_type
+                ):
+                    return JSONResponse(
+                        status_code=409,
+                        content={"detail": "Event ID was already used"},
+                    )
+        finally:
+            db_session.close()
+        return {"accepted": True}
+
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard(
+        request: Request,
+        days: int = 7,
+        bot: str = "all",
+    ) -> HTMLResponse:
+        if not _session_is_valid(request, app_settings):
+            return RedirectResponse("/login", status_code=303)
+        if days not in {7, 30}:
+            days = 7
+        if bot != "all" and bot not in app_settings.bot_tokens:
+            bot = "all"
+
+        now = datetime.now(UTC)
+        timezone = ZoneInfo(app_settings.display_timezone)
+        local_now = now.astimezone(timezone)
+        first_day = local_now.date() - timedelta(days=days - 1)
+        start_local = datetime.combine(first_day, time.min, tzinfo=timezone)
+        start_utc = start_local.astimezone(UTC)
+        retention_floor = now - timedelta(days=RETENTION_DAYS)
+        start_utc = max(start_utc, retention_floor)
+        day_labels = [
+            (first_day + timedelta(days=index)).strftime("%b %d")
+            for index in range(days)
+        ]
+        date_index = {
+            (first_day + timedelta(days=index)): index for index in range(days)
+        }
+
+        db_session = session_factory()
+        try:
+            _purge_expired(db_session, now)
+            events = list(
+                db_session.scalars(
+                    select(Event)
+                    .where(Event.occurred_at >= start_utc)
+                    .order_by(Event.occurred_at.desc())
+                )
+            )
+        finally:
+            db_session.close()
+
+        selected_events = [
+            event for event in events if bot == "all" or event.bot_id == bot
+        ]
+        counts = {
+            event_type: [0] * days
+            for event_type in ("start", "error", "message_in", "message_out")
+        }
+        starts_by_bot: Counter[str] = Counter()
+        last_heartbeat: dict[str, datetime] = {}
+        last_event: dict[str, datetime] = {}
+        recent_events: list[dict[str, str]] = []
+        error_types: Counter[str] = Counter()
+
+        for event in events:
+            event_time = _as_utc(event.occurred_at)
+            previous_event = last_event.get(event.bot_id)
+            if previous_event is None or event_time > previous_event:
+                last_event[event.bot_id] = event_time
+            if event.event_type == "start":
+                starts_by_bot[event.bot_id] += 1
+            if event.event_type == "heartbeat":
+                previous_heartbeat = last_heartbeat.get(event.bot_id)
+                if previous_heartbeat is None or event_time > previous_heartbeat:
+                    last_heartbeat[event.bot_id] = event_time
+
+        for event in selected_events:
+            local_date = _as_utc(event.occurred_at).astimezone(timezone).date()
+            index = date_index.get(local_date)
+            if index is not None and event.event_type in counts:
+                counts[event.event_type][index] += 1
+            if event.event_type == "error" and event.error_type:
+                error_types[event.error_type] += 1
+
+        for event in selected_events:
+            if event.event_type == "heartbeat":
+                continue
+            event_time = _as_utc(event.occurred_at).astimezone(timezone)
+            recent_events.append(
+                {
+                    "bot_id": event.bot_id,
+                    "event_type": event.event_type,
+                    "error_type": event.error_type or "",
+                    "time": event_time.strftime("%b %d, %H:%M:%S"),
+                }
+            )
+            if len(recent_events) == 25:
+                break
+
+        bot_cards = []
+        for bot_id in sorted(app_settings.bot_tokens):
+            heartbeat = last_heartbeat.get(bot_id)
+            status = (
+                "unknown"
+                if heartbeat is None
+                else (
+                    "online"
+                    if now - heartbeat <= timedelta(seconds=HEARTBEAT_TIMEOUT_SECONDS)
+                    else "offline"
+                )
+            )
+            latest = last_event.get(bot_id)
+            bot_cards.append(
+                {
+                    "bot_id": bot_id,
+                    "status": status,
+                    "heartbeat": (
+                        heartbeat.astimezone(timezone).strftime("%b %d, %H:%M:%S")
+                        if heartbeat
+                        else "No heartbeat yet"
+                    ),
+                    "last_event": (
+                        latest.astimezone(timezone).strftime("%b %d, %H:%M:%S")
+                        if latest
+                        else "No events yet"
+                    ),
+                }
+            )
+
+        csrf_token = session_csrf_token(
+            request.cookies["dashboard_session"], app_settings.session_secret
+        )
+        response = TEMPLATES.TemplateResponse(
+            request=request,
+            name="dashboard.html",
+            context={
+                "bot_cards": bot_cards,
+                "bots": sorted(app_settings.bot_tokens),
+                "selected_bot": bot,
+                "selected_days": days,
+                "total_starts": sum(counts["start"]),
+                "total_errors": sum(counts["error"]),
+                "total_messages": sum(counts["message_in"])
+                + sum(counts["message_out"]),
+                "start_chart": line_chart(list(zip(day_labels, counts["start"]))),
+                "error_chart": line_chart(list(zip(day_labels, counts["error"]))),
+                "inbound_chart": line_chart(
+                    list(zip(day_labels, counts["message_in"]))
+                ),
+                "outbound_chart": line_chart(
+                    list(zip(day_labels, counts["message_out"]))
+                ),
+                "bot_bars": comparison_bars(
+                    [
+                        (bot_id, starts_by_bot.get(bot_id, 0))
+                        for bot_id in sorted(app_settings.bot_tokens)
+                    ]
+                ),
+                "recent_events": recent_events,
+                "error_types": error_types.most_common(5),
+                "csrf_token": csrf_token,
+                "timezone": app_settings.display_timezone,
+            },
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    return app
+
+
+app = create_app()

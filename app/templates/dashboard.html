@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="60">
+  <title>Telegram Bot Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">BOT OPERATIONS</p>
+      <h1>Telegram Bot Dashboard</h1>
+    </div>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="button-secondary" type="submit">Sign out</button>
+    </form>
+  </header>
+
+  <main class="content">
+    <section class="bot-grid" aria-label="Bot status">
+      {% for bot in bot_cards %}
+      <article class="panel bot-card">
+        <div class="card-heading">
+          <h2>{{ bot.bot_id }}</h2>
+          <span class="status status-{{ bot.status }}"><span></span>{{ bot.status }}</span>
+        </div>
+        <dl class="status-details">
+          <div><dt>Last heartbeat</dt><dd>{{ bot.heartbeat }}</dd></div>
+          <div><dt>Last event</dt><dd>{{ bot.last_event }}</dd></div>
+        </dl>
+      </article>
+      {% endfor %}
+    </section>
+
+    <section class="panel filters">
+      <form method="get" action="/">
+        <label for="bot">Bot</label>
+        <select id="bot" name="bot">
+          <option value="all" {% if selected_bot == "all" %}selected{% endif %}>All bots</option>
+          {% for bot_id in bots %}
+          <option value="{{ bot_id }}" {% if selected_bot == bot_id %}selected{% endif %}>{{ bot_id }}</option>
+          {% endfor %}
+        </select>
+        <label for="days">Period</label>
+        <select id="days" name="days">
+          <option value="7" {% if selected_days == 7 %}selected{% endif %}>Last 7 days</option>
+          <option value="30" {% if selected_days == 30 %}selected{% endif %}>Last 30 days</option>
+        </select>
+        <button type="submit">Apply</button>
+        <span class="muted timezone-label">Timezone: {{ timezone }}</span>
+      </form>
+    </section>
+
+    <section class="metric-grid" aria-label="Summary metrics">
+      <article class="panel metric"><span>Start events</span><strong>{{ total_starts }}</strong></article>
+      <article class="panel metric"><span>Errors</span><strong>{{ total_errors }}</strong></article>
+      <article class="panel metric"><span>Messages</span><strong>{{ total_messages }}</strong></article>
+    </section>
+
+    <section class="chart-grid">
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><p class="eyebrow">ACQUISITION</p><h2>/start events</h2></div></div>
+        {% set chart = start_chart %}
+        {% include "line_chart.html" with context %}
+      </article>
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><p class="eyebrow">RELIABILITY</p><h2>Errors</h2></div></div>
+        {% set chart = error_chart %}
+        {% include "line_chart.html" with context %}
+        {% if error_types %}
+        <div class="error-types">
+          {% for error_type, count in error_types %}
+          <span>{{ error_type }} <strong>{{ count }}</strong></span>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </article>
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><p class="eyebrow">MESSAGING</p><h2>Inbound messages</h2></div></div>
+        {% set chart = inbound_chart %}
+        {% include "line_chart.html" with context %}
+      </article>
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><p class="eyebrow">MESSAGING</p><h2>Outbound messages</h2></div></div>
+        {% set chart = outbound_chart %}
+        {% include "line_chart.html" with context %}
+      </article>
+    </section>
+
+    <section class="lower-grid">
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">COMPARISON</p><h2>/start events by bot</h2></div></div>
+        <div class="bars">
+          {% for item in bot_bars %}
+          <div class="bar-row">
+            <span class="bar-label">{{ item.label }}</span>
+            <div class="bar-track"><span style="width: {{ item.width }}%"></span></div>
+            <strong>{{ item.value }}</strong>
+          </div>
+          {% endfor %}
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">LIVE FEED</p><h2>Recent events</h2></div></div>
+        {% if recent_events %}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Bot</th><th>Event</th><th>Details</th></tr></thead>
+            <tbody>
+              {% for event in recent_events %}
+              <tr>
+                <td>{{ event.time }}</td>
+                <td>{{ event.bot_id }}</td>
+                <td><span class="event-type event-{{ event.event_type }}">{{ event.event_type }}</span></td>
+                <td>{{ event.error_type or "—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty-state">No events for this selection yet.</p>
+        {% endif %}
+      </article>
+    </section>
+    <p class="footnote">Counts are event totals, not unique users. Message contents and user identifiers are not collected.</p>
+  </main>
+</body>
+</html>

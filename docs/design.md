@@ -33,10 +33,12 @@ privacy decision and introducing pseudonymous identifiers.
 ### Data flow and deployment
 
 Run a dashboard web app, event-ingestion API, and PostgreSQL in Docker Compose.
-Persist database files with a Docker volume. Each bot sends a small event payload
-containing its bot identifier, event type, and timestamp; do not send user IDs,
-usernames, or message content. Use a separate secret for each bot and require
-administrator authentication for the dashboard.
+Persist database files with a Docker volume. Each bot sends a small event payload containing a unique event UUID, its bot
+identifier, event type, and timestamp; retries reuse the event UUID to avoid
+double-counting. Do not send user IDs, usernames, or message content. Use a
+separate secret for each bot and require administrator authentication for the
+dashboard. V1 uses one shared administrator login; it does not provide
+per-admin accounts or audit trails.
 
 Bots send telemetry in the background so collection outages do not block bot
 behavior. Use a bounded retry mechanism and make telemetry drops observable.
@@ -60,5 +62,6 @@ when the dashboard is exposed outside a trusted local network.
 | Count `/start` events, not unique users | Deduplicate users | Deduplication requires a persistent identifier. |
 | Send bot events to an HTTP ingestion API | Parse logs; write directly to shared DB | Language-independent integration and a stable event contract. |
 | Use Docker Compose with PostgreSQL | Host-specific deployment; SQLite | Portable setup and predictable concurrent writes. |
+| Require a UUID event ID for ingestion | Accept at-least-once duplicate counts | Makes bounded retries idempotent without identifying users. |
 | Best-effort, background telemetry | Block bot on dashboard failure | Monitoring must not disrupt bot functionality. |
 | 30-day event retention and 60-second heartbeat | Longer retention; different interval | Reasonable initial defaults for the stated scale; adjustable later. |
