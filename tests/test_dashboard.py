@@ -337,6 +337,34 @@ def test_error_rate_metric_and_heartbeat_isolation(client: TestClient):
     assert "0 / 0 events" in other_bot.text
 
 
+def test_error_rate_excludes_future_events_in_next_calendar_day(client, monkeypatch):
+    import app.main as main_module
+
+    report_now = datetime(2026, 12, 6, 23, 58, tzinfo=UTC)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return report_now if tz is None else report_now.astimezone(tz)
+
+    monkeypatch.setattr(main_module, "datetime", FrozenDateTime)
+
+    future_error = report_now + timedelta(minutes=4)
+    response = post_event(
+        client,
+        "error",
+        extra={"occurred_at": future_error.isoformat()},
+    )
+    assert response.status_code == 202
+
+    sign_in(client)
+    dashboard = client.get("/")
+
+    assert dashboard.status_code == 200
+    assert "0 / 0 events" in dashboard.text
+    assert "100.0%" not in dashboard.text
+
+
 def test_line_chart_renders_points_for_all_days(client: TestClient):
     assert post_event(client, "start").status_code == 202
     sign_in(client)

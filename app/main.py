@@ -480,6 +480,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             chart_events_query = select(Event.event_type, Event.occurred_at).where(
                 Event.occurred_at >= start_utc,
+                Event.occurred_at <= now,
                 Event.event_type != "heartbeat",
             )
             error_types_query = (
