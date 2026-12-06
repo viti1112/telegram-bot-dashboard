@@ -605,6 +605,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ],
                     max_scale=100,
                 ),
+                "retention_d1_chart": line_chart(
+                    [
+                        (row["label"], row["d1"]["rate"] or 0)
+                        for row in activity["retention_daily"]
+                        if row["d1"]["started"] > 0
+                    ],
+                    max_scale=100,
+                    has_data=activity["retention"]["d1"]["started"] > 0,
+                ),
+                "retention_d7_chart": line_chart(
+                    [
+                        (row["label"], row["d7"]["rate"] or 0)
+                        for row in activity["retention_daily"]
+                        if row["d7"]["started"] > 0
+                    ],
+                    max_scale=100,
+                    has_data=activity["retention"]["d7"]["started"] > 0,
+                ),
                 "bot_bars": comparison_bars(
                     [
                         (bot_id, starts_by_bot.get(bot_id, 0))

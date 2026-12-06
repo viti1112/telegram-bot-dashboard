@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time as datetime_time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -14,6 +14,10 @@ from app.models import Event
 RETENTION_DAYS = 30
 ACTIVITY_WINDOW = timedelta(days=7)
 USER_ACTIVITY_TYPES = {"command", "button"}
+RETENTION_WINDOWS = {
+    "d1": (timedelta(days=1), timedelta(days=2)),
+    "d7": (timedelta(days=7), timedelta(days=8)),
+}
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -38,6 +42,16 @@ def _finish_counts(counts: dict[str, int | float | None]) -> None:
     activated = int(counts["activated"] or 0)
     counts["start_only"] = started - activated
     counts["rate"] = round(activated / started * 100, 1) if started else None
+
+
+def _empty_retention_counts() -> dict[str, int | float | None]:
+    return {"started": 0, "returned": 0, "rate": None}
+
+
+def _finish_retention_counts(counts: dict[str, int | float | None]) -> None:
+    started = int(counts["started"] or 0)
+    returned = int(counts["returned"] or 0)
+    counts["rate"] = round(returned / started * 100, 1) if started else None
 
 
 def build_activity_report(
@@ -91,11 +105,39 @@ def build_activity_report(
         first_day + timedelta(days=offset): _empty_counts()
         for offset in range(day_count)
     }
+    retention_daily = {
+        cohort_day: {
+            window_name: _empty_retention_counts()
+            for window_name in RETENTION_WINDOWS
+        }
+        for cohort_day in daily
+    }
     mature = _empty_counts()
     provisional = _empty_counts()
+    retention = {
+        window_name: _empty_retention_counts()
+        for window_name in RETENTION_WINDOWS
+    }
     per_bot: dict[
         str, dict[str, dict[str, int | float | None]]
     ] = defaultdict(lambda: {"mature": _empty_counts(), "provisional": _empty_counts()})
+
+    local_day_start = datetime.combine(
+        last_day, datetime_time.min, tzinfo=timezone
+    ).astimezone(UTC)
+    active_windows = {
+        "dau": local_day_start,
+        "wau": now - timedelta(days=7),
+        "mau": retention_floor,
+    }
+    active_users: dict[str, set[tuple[str, str]]] = {
+        window_name: set() for window_name in active_windows
+    }
+    for identity, user_interactions in interactions.items():
+        interaction_times = [item[0] for item in user_interactions]
+        for window_name, window_start in active_windows.items():
+            if bisect_left(interaction_times, window_start) < len(interaction_times):
+                active_users[window_name].add(identity)
 
     for bot_id, user_key, started_at in starters:
         started_at = _as_utc(started_at)
@@ -120,6 +162,32 @@ def build_activity_report(
             action_types.add(user_interactions[index][1])
             index += 1
 
+        for window_name, (
+            window_start_offset,
+            window_end_offset,
+        ) in RETENTION_WINDOWS.items():
+            window_end = started_at + window_end_offset
+            if window_end > now:
+                continue
+            window_start = started_at + window_start_offset
+            counts = retention[window_name]
+            cohort_day_counts = retention_daily[
+                started_at.astimezone(timezone).date()
+            ][window_name]
+            counts["started"] = int(counts["started"] or 0) + 1
+            cohort_day_counts["started"] = (
+                int(cohort_day_counts["started"] or 0) + 1
+            )
+            window_index = bisect_left(interaction_times, window_start)
+            if (
+                window_index < len(interaction_times)
+                and interaction_times[window_index] < window_end
+            ):
+                counts["returned"] = int(counts["returned"] or 0) + 1
+                cohort_day_counts["returned"] = (
+                    int(cohort_day_counts["returned"] or 0) + 1
+                )
+
         if action_types:
             metric["activated"] = int(metric["activated"] or 0) + 1
             bot_metric["activated"] = int(bot_metric["activated"] or 0) + 1
@@ -136,6 +204,11 @@ def build_activity_report(
     _finish_counts(provisional)
     for counts in daily.values():
         _finish_counts(counts)
+    for counts in retention.values():
+        _finish_retention_counts(counts)
+    for day_counts in retention_daily.values():
+        for counts in day_counts.values():
+            _finish_retention_counts(counts)
     for bot_counts in per_bot.values():
         for counts in bot_counts.values():
             _finish_counts(counts)
@@ -147,9 +220,21 @@ def build_activity_report(
         }
         for day, counts in sorted(daily.items())
     ]
+    retention_daily_rows = [
+        {
+            "label": day.strftime("%b %d"),
+            **counts,
+        }
+        for day, counts in sorted(retention_daily.items())
+    ]
     return {
         "mature": mature,
         "provisional": provisional,
+        "active_users": {
+            window_name: len(users) for window_name, users in active_users.items()
+        },
+        "retention": retention,
+        "retention_daily": retention_daily_rows,
         "daily": daily_rows,
         "by_bot": [
             {"bot_id": bot_id, **counts["mature"]}

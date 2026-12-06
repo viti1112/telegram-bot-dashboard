@@ -1,9 +1,10 @@
 # Telegram Bot Dashboard
 
 A self-hosted dashboard for Telegram bot health and aggregate activity. It
-provides bot status cards, `/start`-to-activity conversion, message charts,
-error counts, and a recent-event feed. The intended telemetry format uses
-per-bot HMAC pseudonyms, never raw Telegram IDs, usernames, or message contents.
+provides bot status cards, `/start`-to-activity conversion, DAU/WAU/MAU,
+D1/D7 retention, message charts, error counts, and a recent-event feed. The
+intended telemetry format uses per-bot HMAC pseudonyms, never raw Telegram IDs,
+usernames, or message contents.
 
 ## Run with Docker Compose
 
@@ -87,6 +88,11 @@ command or press a button within seven days of their first `/start` in the
 seven-day window; recent cohorts are shown separately as provisional. With
 30-day retention, at most 23 days of cohorts have a fully observed rate.
 All-bot user totals sum bot-level counts and can count one person once per bot.
+D1 retention counts command/button activity from 24 to 48 hours after the
+first `/start`; D7 counts activity from day 7 to day 8. Only fully observed
+cohorts enter those rates. DAU uses the configured local calendar day; WAU and
+MAU use rolling 7- and 30-day windows. D30 retention is omitted to preserve
+the 30-day event retention limit.
 The initial version uses one shared administrator login for the team; it does
 not provide per-admin accounts or audit trails.
 
@@ -95,13 +101,13 @@ not provide per-admin accounts or audit trails.
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.lock
 python -m pytest
 ```
 
 The application requires the same environment variables as Docker Compose.
 Tests use an in-memory SQLite database. Install pinned test dependencies with
-`pip install --require-hashes -r requirements-dev.lock`. To refresh lock files,
+the command above. To refresh lock files,
 install `pip-tools`, use Python 3.12, and run:
 
 ```sh

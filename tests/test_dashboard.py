@@ -210,6 +210,34 @@ def test_provisional_only_bot_is_not_shown_as_zero_percent_mature(client: TestCl
     assert "0.0%</strong>" not in dashboard.text
 
 
+def test_dashboard_renders_active_users_and_retention_cohorts(client: TestClient):
+    start = datetime.now(UTC) - timedelta(days=10)
+    assert post_event(
+        client, "start", extra={"occurred_at": start.isoformat()}
+    ).status_code == 202
+    assert post_event(
+        client,
+        "command",
+        extra={"occurred_at": (start + timedelta(days=1)).isoformat()},
+    ).status_code == 202
+    assert post_event(
+        client,
+        "button",
+        extra={"occurred_at": (start + timedelta(days=7)).isoformat()},
+    ).status_code == 202
+
+    sign_in(client)
+    dashboard = client.get("/")
+
+    assert dashboard.status_code == 200
+    assert "Active users" in dashboard.text
+    assert "D1 return rate" in dashboard.text
+    assert "D7 return rate" in dashboard.text
+    assert "1 / 1" in dashboard.text
+    assert "100.0%" in dashboard.text
+    assert "a" * 64 not in dashboard.text
+
+
 def test_activity_event_requires_hmac_key(client: TestClient):
     response = client.post(
         "/api/events",

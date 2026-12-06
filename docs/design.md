@@ -91,6 +91,32 @@ cannot verify HMAC derivation without receiving the secret or raw Telegram ID.
 Use the reference client helper and test bot-side instrumentation before
 production. This is pseudonymization, not anonymization.
 
+### Active users and retention
+
+Add DAU, WAU, and MAU using unique `(bot_id, user_key)` pairs with at least one
+`command` or `button` event. DAU groups events by calendar date in the
+configured display timezone. WAU and MAU use rolling 7-day and 30-day windows
+ending at report time. `/start` alone does not count as activity. All-bot
+totals sum per-bot counts, so the same person using multiple bots is counted
+once per bot.
+
+Add D1 and D7 retention by the user's first `/start` in the retained cohort
+range. D1 activity is an event in `[start + 24 hours, start + 48 hours)`;
+D7 activity is in `[start + 7 days, start + 8 days)`. A user is retained if
+they have at least one command or button event in that interval. Include only
+cohorts whose full interval has elapsed, and show retained-user count and
+cohort size with each rate. Group cohort dates in the configured display
+timezone; compare event timestamps in UTC.
+
+Present DAU/WAU/MAU as KPI cards and D1/D7 as separate retention trends by
+cohort start date. Keep the existing `/start`-to-activity conversion graph.
+Do not add per-user views or new event fields; use the existing pseudonymous
+events and indexes.
+
+Do not show D30 retention while keeping 30-day event retention: there is not
+enough retained history for a useful set of fully observed 30-day cohorts.
+Adding D30 later requires an explicit retention-policy decision.
+
 ### Validation
 
 - Verify time-bucket counts and timezone display.
@@ -104,6 +130,8 @@ production. This is pseudonymization, not anonymization.
 - Verify no raw user IDs, usernames, or message bodies are accepted or persisted.
 - Verify failed login throttling, retryable retention cleanup, future-heartbeat
   clamping, and timestamp-sensitive event-ID idempotency.
+- Verify DAU/WAU/MAU uniqueness and D1/D7 retention windows, maturity, and bot
+  isolation.
 - Verify runtime and development lock files install with hashes and CI scans
   runtime dependencies for known vulnerabilities.
 
@@ -126,3 +154,6 @@ production. This is pseudonymization, not anonymization.
 | Persist whether `occurred_at` was supplied | Ignore timestamp differences on duplicate IDs; require timestamps for all events | Preserves optional timestamps and retry idempotency while detecting changed explicit payloads. |
 | Apply in-process login throttling and trust only configured proxy addresses | Trust any forwarded address; rely only on a reverse proxy | Adds a baseline login defense without accepting spoofed forwarding headers. |
 | Keep HMAC derivation in the bot client and document the verification boundary | Send raw IDs or HMAC secrets to the dashboard | Preserves the privacy boundary; client integration must use the shared helper. |
+| Compute DAU/WAU/MAU and D1/D7 from existing `command`/`button` pseudonymous events | Add event fields or individual user histories | Adds useful usage and retention statistics without collecting more identity data. |
+| Use exact D1/D7 post-start windows and require mature cohorts | Count activity in incomplete windows | Makes retention rates comparable and avoids penalizing cohorts without a full observation period. |
+| Preserve 30-day retention and omit D30 | Extend pseudonymous data retention | Maintains the approved privacy limit; D30 needs a separate retention decision. |

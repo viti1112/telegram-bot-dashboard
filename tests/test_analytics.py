@@ -165,3 +165,94 @@ def test_legacy_event_table_gets_additive_schema_migration():
     assert "ix_events_occurred_at" in indexes
     assert "bot_states" in inspector.get_table_names()
     engine.dispose()
+
+
+def test_active_user_counts_and_exact_retention_windows():
+    engine, session_factory = create_database("sqlite://")
+    ensure_schema(engine)
+    session = session_factory()
+    now = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    start_a = now - timedelta(days=16)
+    start_b = now - timedelta(days=16)
+    start_c = now - timedelta(days=5)
+    start_d = now - timedelta(days=1)
+
+    def add_event(bot_id, user_key, event_type, occurred_at):
+        session.add(
+            Event(
+                event_id=str(uuid.uuid4()),
+                bot_id=bot_id,
+                event_type=event_type,
+                user_key=user_key,
+                occurred_at=occurred_at,
+            )
+        )
+
+    add_event("bot-a", "a" * 64, "start", start_a)
+    add_event("bot-a", "a" * 64, "command", start_a + timedelta(days=1))
+    add_event("bot-a", "a" * 64, "button", start_a + timedelta(days=7))
+    add_event("bot-a", "b" * 64, "start", start_b)
+    add_event("bot-a", "b" * 64, "command", start_b + timedelta(days=2))
+    add_event("bot-a", "b" * 64, "button", start_b + timedelta(days=8))
+    add_event("bot-a", "c" * 64, "start", start_c)
+    add_event("bot-a", "c" * 64, "command", start_c + timedelta(hours=36))
+    add_event("bot-a", "d" * 64, "start", start_d)
+    add_event("bot-a", "d" * 64, "command", now - timedelta(hours=1))
+    add_event("bot-a", "e" * 64, "command", now - timedelta(hours=2))
+    add_event("bot-a", "e" * 64, "button", now - timedelta(hours=1))
+    add_event("bot-b", "a" * 64, "command", now - timedelta(hours=1))
+    session.commit()
+
+    report = build_activity_report(session, now, "UTC")
+
+    assert report["active_users"] == {"dau": 3, "wau": 4, "mau": 6}
+    assert report["retention"]["d1"] == {
+        "started": 3,
+        "returned": 2,
+        "rate": 66.7,
+    }
+    assert report["retention"]["d7"] == {
+        "started": 2,
+        "returned": 1,
+        "rate": 50.0,
+    }
+
+    bot_a_report = build_activity_report(session, now, "UTC", selected_bot="bot-a")
+    assert bot_a_report["active_users"] == {"dau": 2, "wau": 3, "mau": 5}
+    assert bot_a_report["retention"]["d7"]["started"] == 2
+
+    session.close()
+    engine.dispose()
+
+
+def test_dau_uses_configured_local_calendar_day():
+    engine, session_factory = create_database("sqlite://")
+    ensure_schema(engine)
+    session = session_factory()
+    now = datetime(2026, 12, 6, 7, 30, tzinfo=UTC)
+    session.add_all(
+        [
+            Event(
+                event_id=str(uuid.uuid4()),
+                bot_id="bot-a",
+                event_type="command",
+                user_key="a" * 64,
+                occurred_at=datetime(2026, 12, 5, 7, 59, tzinfo=UTC),
+            ),
+            Event(
+                event_id=str(uuid.uuid4()),
+                bot_id="bot-a",
+                event_type="button",
+                user_key="b" * 64,
+                occurred_at=datetime(2026, 12, 5, 8, 0, tzinfo=UTC),
+            ),
+        ]
+    )
+    session.commit()
+
+    report = build_activity_report(session, now, "America/Los_Angeles")
+
+    assert report["active_users"] == {"dau": 1, "wau": 2, "mau": 2}
+
+    session.close()
+    engine.dispose()

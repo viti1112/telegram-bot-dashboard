@@ -124,6 +124,78 @@
       <p class="chart-note">All-bot totals sum bot-level users; the same person using multiple bots may be counted once per bot.</p>
     </section>
 
+    <section class="panel activity-panel">
+      <div class="panel-heading">
+        <div><p class="eyebrow">AUDIENCE</p><h2>Active users</h2></div>
+        <span class="muted">Commands and button presses · HMAC-deduplicated per bot</span>
+      </div>
+      <div class="activity-kpis">
+        <article class="activity-kpi">
+          <span>DAU</span>
+          <strong>{{ activity.active_users.dau }}</strong>
+          <small>Unique users today</small>
+        </article>
+        <article class="activity-kpi">
+          <span>WAU</span>
+          <strong>{{ activity.active_users.wau }}</strong>
+          <small>Rolling 7 days</small>
+        </article>
+        <article class="activity-kpi">
+          <span>MAU</span>
+          <strong>{{ activity.active_users.mau }}</strong>
+          <small>Rolling 30 days</small>
+        </article>
+      </div>
+      <div class="activity-chart-grid">
+        <article class="activity-chart-card">
+          <div class="panel-heading">
+            <div><p class="eyebrow">RETENTION</p><h3>D1 return rate</h3></div>
+          </div>
+          {% set chart = retention_d1_chart %}
+          {% include "line_chart.html" with context %}
+          <p class="chart-note">Active 24–48 hours after first /start; only mature cohorts.</p>
+        </article>
+        <article class="activity-chart-card">
+          <div class="panel-heading">
+            <div><p class="eyebrow">RETENTION</p><h3>D7 return rate</h3></div>
+          </div>
+          {% set chart = retention_d7_chart %}
+          {% include "line_chart.html" with context %}
+          <p class="chart-note">Active 7–8 days after first /start; only mature cohorts.</p>
+        </article>
+      </div>
+      {% set retention_rows = activity.retention_daily|selectattr("d1.started", "gt", 0)|list %}
+      {% if retention_rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Start date</th><th>D1 returned / cohort</th><th>D7 returned / cohort</th></tr>
+          </thead>
+          <tbody>
+            {% for row in retention_rows %}
+            <tr>
+              <td>{{ row.label }}</td>
+              <td>
+                {% if row.d1.started %}
+                {{ row.d1.returned }} / {{ row.d1.started }} ({{ "%.1f"|format(row.d1.rate) }}%)
+                {% else %}—{% endif %}
+              </td>
+              <td>
+                {% if row.d7.started %}
+                {{ row.d7.returned }} / {{ row.d7.started }} ({{ "%.1f"|format(row.d7.rate) }}%)
+                {% else %}—{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty-state">No mature retention cohorts yet.</p>
+      {% endif %}
+      <p class="chart-note">D30 is omitted to preserve the 30-day event retention limit.</p>
+    </section>
+
     <section class="chart-grid">
       <article class="panel chart-panel">
         <div class="panel-heading"><div><p class="eyebrow">ACQUISITION</p><h2>/start events</h2></div></div>
