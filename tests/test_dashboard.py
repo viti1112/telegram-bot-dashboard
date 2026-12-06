@@ -309,3 +309,38 @@ def test_login_rate_limits_repeated_failures(client: TestClient):
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) > 0
     assert "Too many failed sign-in attempts" in blocked.text
+
+
+def test_error_rate_metric_and_heartbeat_isolation(client: TestClient):
+    assert post_event(client, "heartbeat").status_code == 202
+
+    sign_in(client)
+    empty_dashboard = client.get("/")
+    assert empty_dashboard.status_code == 200
+    assert "Error rate" in empty_dashboard.text
+    assert "0 / 0 events" in empty_dashboard.text
+    assert "No events yet" in empty_dashboard.text
+
+    assert post_event(client, "start").status_code == 202
+    assert post_event(client, "message_in").status_code == 202
+    assert post_event(client, "message_out").status_code == 202
+    assert post_event(client, "error").status_code == 202
+
+    dashboard = client.get("/")
+    assert dashboard.status_code == 200
+    assert "25.0%" in dashboard.text
+    assert "1 / 4 events" in dashboard.text
+    assert "metric-alert" in dashboard.text
+
+    other_bot = client.get("/?bot=bot-b")
+    assert other_bot.status_code == 200
+    assert "0 / 0 events" in other_bot.text
+
+
+def test_line_chart_renders_points_for_all_days(client: TestClient):
+    assert post_event(client, "start").status_code == 202
+    sign_in(client)
+    dashboard = client.get("/?days=7")
+    assert dashboard.status_code == 200
+    # 1 active chart (start_chart) with 7 daily points renders 7 circle elements.
+    assert dashboard.text.count('<circle class="chart-point"') == 7

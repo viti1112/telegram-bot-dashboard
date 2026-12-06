@@ -6,7 +6,6 @@ import hmac
 import logging
 import re
 import secrets
-from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -140,7 +139,12 @@ def _initialize_bot_states(session_factory, bot_ids: list[str]) -> None:
                 continue
             last_event_at, last_heartbeat_at = db_session.execute(
                 select(
-                    func.max(Event.occurred_at),
+                    func.max(
+                        case(
+                            (Event.event_type != "heartbeat", Event.occurred_at),
+                            else_=None,
+                        )
+                    ),
                     func.max(
                         case(
                             (Event.event_type == "heartbeat", Event.occurred_at),
@@ -381,8 +385,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 state = BotState(bot_id=payload.bot_id)
                 db_session.add(state)
             if (
-                state.last_event_at is None
-                or _as_utc(state.last_event_at) < state_timestamp
+                payload.event_type != "heartbeat"
+                and (
+                    state.last_event_at is None
+                    or _as_utc(state.last_event_at) < state_timestamp
+                )
             ):
                 state.last_event_at = state_timestamp
             if (
@@ -471,13 +478,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         db_session = session_factory()
         try:
-            events = list(
-                db_session.scalars(
-                    select(Event)
-                    .where(Event.occurred_at >= start_utc)
-                    .order_by(Event.occurred_at.desc())
-                )
+            chart_events_query = select(Event.event_type, Event.occurred_at).where(
+                Event.occurred_at >= start_utc,
+                Event.event_type != "heartbeat",
             )
+            error_types_query = (
+                select(Event.error_type, func.count().label("total"))
+                .where(
+                    Event.occurred_at >= start_utc,
+                    Event.event_type == "error",
+                    Event.error_type.is_not(None),
+                )
+                .group_by(Event.error_type)
+                .order_by(func.count().desc(), Event.error_type.asc())
+                .limit(5)
+            )
+            recent_events_query = (
+                select(
+                    Event.bot_id,
+                    Event.event_type,
+                    Event.error_type,
+                    Event.occurred_at,
+                )
+                .where(
+                    Event.occurred_at >= start_utc,
+                    Event.event_type != "heartbeat",
+                )
+                .order_by(Event.occurred_at.desc())
+                .limit(25)
+            )
+            if bot != "all":
+                chart_events_query = chart_events_query.where(Event.bot_id == bot)
+                error_types_query = error_types_query.where(Event.bot_id == bot)
+                recent_events_query = recent_events_query.where(Event.bot_id == bot)
+
+            chart_event_rows = list(db_session.execute(chart_events_query))
+            starts_by_bot = dict(
+                db_session.execute(
+                    select(Event.bot_id, func.count())
+                    .where(
+                        Event.occurred_at >= start_utc,
+                        Event.event_type == "start",
+                    )
+                    .group_by(Event.bot_id)
+                ).all()
+            )
+            error_types = [
+                (error_type, int(count))
+                for error_type, count in db_session.execute(error_types_query).all()
+            ]
+            recent_event_rows = list(db_session.execute(recent_events_query))
             bot_states = {
                 state.bot_id: state
                 for state in db_session.scalars(
@@ -495,43 +545,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             db_session.close()
 
-        selected_events = [
-            event for event in events if bot == "all" or event.bot_id == bot
-        ]
         counts = {
             event_type: [0] * days
             for event_type in ("start", "error", "message_in", "message_out")
         }
-        starts_by_bot: Counter[str] = Counter()
-        recent_events: list[dict[str, str]] = []
-        error_types: Counter[str] = Counter()
+        total_activity_events = 0
 
-        for event in events:
-            if event.event_type == "start":
-                starts_by_bot[event.bot_id] += 1
-
-        for event in selected_events:
-            local_date = _as_utc(event.occurred_at).astimezone(timezone).date()
+        for event_type, occurred_at in chart_event_rows:
+            total_activity_events += 1
+            local_date = _as_utc(occurred_at).astimezone(timezone).date()
             index = date_index.get(local_date)
-            if index is not None and event.event_type in counts:
-                counts[event.event_type][index] += 1
-            if event.event_type == "error" and event.error_type:
-                error_types[event.error_type] += 1
+            if index is not None and event_type in counts:
+                counts[event_type][index] += 1
 
-        for event in selected_events:
-            if event.event_type == "heartbeat":
-                continue
-            event_time = _as_utc(event.occurred_at).astimezone(timezone)
-            recent_events.append(
-                {
-                    "bot_id": event.bot_id,
-                    "event_type": event.event_type,
-                    "error_type": event.error_type or "",
-                    "time": event_time.strftime("%b %d, %H:%M:%S"),
-                }
-            )
-            if len(recent_events) == 25:
-                break
+        recent_events: list[dict[str, str]] = [
+            {
+                "bot_id": bot_id,
+                "event_type": event_type,
+                "error_type": error_type or "",
+                "time": _as_utc(occurred_at)
+                .astimezone(timezone)
+                .strftime("%b %d, %H:%M:%S"),
+            }
+            for bot_id, event_type, error_type, occurred_at in recent_event_rows
+        ]
+        total_errors = sum(counts["error"])
+        error_rate = (
+            round(total_errors / total_activity_events * 100, 1)
+            if total_activity_events
+            else None
+        )
 
         bot_cards = []
         for bot_id in sorted(app_settings.bot_tokens):
@@ -576,7 +619,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "selected_bot": bot,
                 "selected_days": days,
                 "total_starts": sum(counts["start"]),
-                "total_errors": sum(counts["error"]),
+                "total_errors": total_errors,
+                "total_activity_events": total_activity_events,
+                "error_rate": error_rate,
                 "total_messages": sum(counts["message_in"])
                 + sum(counts["message_out"]),
                 "start_chart": line_chart(list(zip(day_labels, counts["start"]))),
@@ -630,7 +675,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ]
                 ),
                 "recent_events": recent_events,
-                "error_types": error_types.most_common(5),
+                "error_types": error_types,
                 "csrf_token": csrf_token,
                 "timezone": app_settings.display_timezone,
             },

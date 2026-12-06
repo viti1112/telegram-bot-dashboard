@@ -8,10 +8,12 @@
     <text class="axis-label" x="36" y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.value }}</text>
     {% endfor %}
     <polyline class="chart-line" points="{{ chart.points }}"></polyline>
-    {% for point in chart.ticks %}
+    {% for point in chart.points_list %}
     <circle class="chart-point" cx="{{ point.x }}" cy="{{ point.y }}" r="3">
       <title>{{ point.label }}: {{ point.value }}</title>
     </circle>
+    {% endfor %}
+    {% for point in chart.ticks %}
     <text class="axis-label" x="{{ point.x }}" y="205" text-anchor="middle">{{ point.label }}</text>
     {% endfor %}
   </svg>

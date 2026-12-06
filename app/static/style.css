@@ -84,10 +84,14 @@ button {
 button:hover { filter: brightness(1.08); }
 .button-secondary { border: 1px solid var(--border); background: transparent; color: var(--text); }
 .timezone-label { margin-left: auto; font-size: .8rem; }
+.auto-refresh { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; cursor: pointer; }
+.auto-refresh input { min-height: auto; width: 15px; height: 15px; accent-color: var(--accent); }
 
-.metric-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px; }
-.metric { display: grid; gap: 5px; padding: 15px 18px; color: var(--muted); }
-.metric strong { color: var(--text); font-size: 1.55rem; line-height: 1.2; }
+.metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 14px; }
+.metric { display: grid; gap: 5px; align-content: start; padding: 15px 18px; color: var(--muted); }
+.metric strong, .metric-value { color: var(--text); font-size: 1.55rem; font-weight: 700; line-height: 1.2; }
+.metric small { color: var(--muted); font-size: .75rem; }
+.metric-alert .metric-value { color: var(--red); }
 .activity-panel { margin-top: 14px; padding: 18px; }
 .activity-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; margin-top: 16px; }
 .activity-kpi { display: grid; gap: 5px; align-content: start; border: 1px solid var(--border); border-radius: 9px; padding: 13px 15px; color: var(--muted); }
@@ -148,7 +152,7 @@ td { padding: 9px 8px; border-top: 1px solid var(--border); white-space: nowrap;
 @media (max-width: 560px) {
   .topbar { min-height: 82px; }
   h1 { font-size: 1.2rem; }
-  .metric-grid { gap: 8px; }
+  .metric-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .metric { padding: 12px; }
   .metric strong { font-size: 1.2rem; }
   .activity-kpis { grid-template-columns: 1fr; }

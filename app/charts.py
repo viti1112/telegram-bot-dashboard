@@ -12,6 +12,7 @@ def line_chart(
     if not values:
         return {
             "points": "",
+            "points_list": [],
             "ticks": [],
             "scale_ticks": [],
             "has_data": False,
@@ -41,6 +42,7 @@ def line_chart(
     tick_indices = sorted({0, len(plotted) // 2, len(plotted) - 1})
     return {
         "points": " ".join(f"{point['x']},{point['y']}" for point in plotted),
+        "points_list": plotted,
         "ticks": [plotted[index] for index in tick_indices],
         "scale_ticks": [
             {"y": top, "value": scale},

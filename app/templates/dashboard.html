@@ -3,7 +3,6 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="60">
   <title>Telegram Bot Dashboard</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -50,6 +49,7 @@
           <option value="30" {% if selected_days == 30 %}selected{% endif %}>Last 30 days</option>
         </select>
         <button type="submit">Apply</button>
+        <label class="auto-refresh"><input type="checkbox" id="auto-refresh" checked> Auto-refresh</label>
         <span class="muted timezone-label">Timezone: {{ timezone }}</span>
       </form>
     </section>
@@ -57,6 +57,11 @@
     <section class="metric-grid" aria-label="Summary metrics">
       <article class="panel metric"><span>Start events</span><strong>{{ total_starts }}</strong></article>
       <article class="panel metric"><span>Errors</span><strong>{{ total_errors }}</strong></article>
+      <article class="panel metric {% if error_rate is not none and error_rate >= 5 %}metric-alert{% endif %}">
+        <span>Error rate</span>
+        <span class="metric-value">{% if error_rate is not none %}{{ "%.1f"|format(error_rate) }}%{% else %}—{% endif %}</span>
+        <small>{{ total_errors }} / {{ total_activity_events }} events</small>
+      </article>
       <article class="panel metric"><span>Messages</span><strong>{{ total_messages }}</strong></article>
     </section>
 
@@ -265,5 +270,41 @@
     </section>
     <p class="footnote">Engagement uses per-bot HMAC pseudonyms. Raw Telegram IDs, usernames, and message contents are not stored.</p>
   </main>
+  <script>
+    (function () {
+      let autoRefresh = true;
+      document.addEventListener("change", (event) => {
+        if (event.target && event.target.id === "auto-refresh") {
+          autoRefresh = event.target.checked;
+        }
+      });
+      setInterval(async () => {
+        if (!autoRefresh || document.hidden) return;
+        try {
+          const response = await fetch(window.location.href, {
+            headers: { "X-Requested-With": "fetch" },
+          });
+          if (response.redirected) {
+            window.location.href = response.url;
+            return;
+          }
+          if (!response.ok) return;
+          const html = await response.text();
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const nextMain = doc.querySelector("main.content");
+          const currentMain = document.querySelector("main.content");
+          if (nextMain && currentMain) {
+            const focused = document.activeElement;
+            if (focused && (focused.tagName === "SELECT" || focused.tagName === "INPUT")) {
+              return;
+            }
+            const nextToggle = nextMain.querySelector("#auto-refresh");
+            if (nextToggle) nextToggle.checked = autoRefresh;
+            currentMain.replaceWith(nextMain);
+          }
+        } catch (_) {}
+      }, 60000);
+    })();
+  </script>
 </body>
 </html>
