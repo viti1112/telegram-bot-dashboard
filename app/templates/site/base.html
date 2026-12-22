@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <meta name="description" content="{{ page.description }}">
+  <link rel="canonical" href="{{ canonical }}">
+  {% for code, url in alternates %}
+  <link rel="alternate" hreflang="{{ code }}" href="{{ url }}">
+  {% endfor %}
+  <link rel="alternate" hreflang="x-default" href="{{ default_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ site_name }}">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ page.description }}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta property="og:locale" content="{{ 'ru_RU' if lang == 'ru' else 'en_US' }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#0f6b4f">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/site.css">
+  <script type="application/ld+json">{{ structured_data }}</script>
+</head>
+<body>
+  <header class="wrap masthead">
+    <a class="brand" href="/{{ lang }}">{{ site_name }}</a>
+    <nav>
+      <a href="/{{ lang }}/features" {% if slug == "features" %}aria-current="page"{% endif %}>{{ c.nav.features }}</a>
+      <a href="/{{ lang }}/demo" {% if slug == "demo" %}aria-current="page"{% endif %}>{{ c.nav.demo }}</a>
+      {% for code, url in alternates if code != lang %}
+      <a href="/{{ code }}{% if slug %}/{{ slug }}{% endif %}" hreflang="{{ code }}" lang="{{ code }}">{{ code|upper }}</a>
+      {% endfor %}
+      <a href="/login" rel="nofollow">{{ c.nav.login }}</a>
+    </nav>
+  </header>
+  <main class="wrap">{% block content %}{% endblock %}</main>
+  <footer class="wrap">
+    <p>{{ site_name }} — {{ c.footer }}</p>
+    <p><a href="/{{ lang }}/privacy">{{ c.nav.privacy }}</a></p>
+  </footer>
+</body>
+</html>

@@ -1,47 +1,14 @@
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
+from conftest import csrf_from, sign_in
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.config import Settings
-from app.main import _purge_expired_safely, create_app
+from app.main import _purge_expired_safely
 from app.models import BotState
-
-
-@pytest.fixture
-def client():
-    settings = Settings(
-        database_url="sqlite://",
-        admin_username="admin",
-        admin_password="a-strong-test-password",
-        session_secret="s" * 48,
-        bot_tokens={"bot-a": "a" * 48, "bot-b": "b" * 48},
-        cookie_secure=False,
-    )
-    with TestClient(create_app(settings)) as test_client:
-        yield test_client
-
-
-def sign_in(client: TestClient) -> None:
-    page = client.get("/login")
-    csrf_token = re.search(
-        r'name="csrf_token" value="([^"]+)"', page.text
-    ).group(1)
-    response = client.post(
-        "/login",
-        data={
-            "username": "admin",
-            "password": "a-strong-test-password",
-            "csrf_token": csrf_token,
-        },
-        follow_redirects=False,
-    )
-    assert response.status_code == 303
 
 
 def post_event(
@@ -72,7 +39,7 @@ def post_event(
 
 def test_dashboard_requires_login_and_health_is_public(client: TestClient):
     assert client.get("/healthz").json() == {"status": "ok"}
-    response = client.get("/", follow_redirects=False)
+    response = client.get("/app/analytics", follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == "/login"
 
@@ -92,7 +59,7 @@ def test_ingestion_and_dashboard_aggregates_events(client: TestClient):
     )
 
     sign_in(client)
-    response = client.get("/")
+    response = client.get("/app/analytics")
     assert response.status_code == 200
     assert "Start events" in response.text
     assert "database_timeout" in response.text
@@ -196,7 +163,7 @@ def test_stale_heartbeat_marks_bot_offline(client: TestClient):
     assert response.status_code == 202
 
     sign_in(client)
-    dashboard = client.get("/?days=7")
+    dashboard = client.get("/app/analytics?days=7")
     assert "status-offline" in dashboard.text
 
 
@@ -204,7 +171,7 @@ def test_provisional_only_bot_is_not_shown_as_zero_percent_mature(client: TestCl
     assert post_event(client, "start").status_code == 202
     sign_in(client)
 
-    dashboard = client.get("/")
+    dashboard = client.get("/app/analytics")
 
     assert "No mature start cohorts yet." in dashboard.text
     assert "0.0%</strong>" not in dashboard.text
@@ -227,7 +194,7 @@ def test_dashboard_renders_active_users_and_retention_cohorts(client: TestClient
     ).status_code == 202
 
     sign_in(client)
-    dashboard = client.get("/")
+    dashboard = client.get("/app/analytics")
 
     assert dashboard.status_code == 200
     assert "Active users" in dashboard.text
@@ -269,9 +236,7 @@ def test_non_activity_event_rejects_hmac_key(client: TestClient):
 
 def test_login_rejects_invalid_password(client: TestClient):
     page = client.get("/login")
-    csrf_token = re.search(
-        r'name="csrf_token" value="([^"]+)"', page.text
-    ).group(1)
+    csrf_token = csrf_from(page.text)
     response = client.post(
         "/login",
         data={
@@ -282,14 +247,12 @@ def test_login_rejects_invalid_password(client: TestClient):
     )
     assert response.status_code == 401
     assert "Sign-in failed" in response.text
-    assert client.get("/", follow_redirects=False).status_code == 303
+    assert client.get("/app/analytics", follow_redirects=False).status_code == 303
 
 
 def test_login_rate_limits_repeated_failures(client: TestClient):
     page = client.get("/login")
-    csrf_token = re.search(
-        r'name="csrf_token" value="([^"]+)"', page.text
-    ).group(1)
+    csrf_token = csrf_from(page.text)
 
     def attempt(password: str):
         return client.post(
@@ -315,7 +278,7 @@ def test_error_rate_metric_and_heartbeat_isolation(client: TestClient):
     assert post_event(client, "heartbeat").status_code == 202
 
     sign_in(client)
-    empty_dashboard = client.get("/")
+    empty_dashboard = client.get("/app/analytics")
     assert empty_dashboard.status_code == 200
     assert "Error rate" in empty_dashboard.text
     assert "0 / 0 events" in empty_dashboard.text
@@ -326,19 +289,19 @@ def test_error_rate_metric_and_heartbeat_isolation(client: TestClient):
     assert post_event(client, "message_out").status_code == 202
     assert post_event(client, "error").status_code == 202
 
-    dashboard = client.get("/")
+    dashboard = client.get("/app/analytics")
     assert dashboard.status_code == 200
     assert "25.0%" in dashboard.text
     assert "1 / 4 events" in dashboard.text
     assert "metric-alert" in dashboard.text
 
-    other_bot = client.get("/?bot=bot-b")
+    other_bot = client.get("/app/analytics?bot=bot-b")
     assert other_bot.status_code == 200
     assert "0 / 0 events" in other_bot.text
 
 
 def test_error_rate_excludes_future_events_in_next_calendar_day(client, monkeypatch):
-    import app.main as main_module
+    import app.routes.analytics as main_module
 
     report_now = datetime(2026, 12, 6, 23, 58, tzinfo=UTC)
 
@@ -358,7 +321,7 @@ def test_error_rate_excludes_future_events_in_next_calendar_day(client, monkeypa
     assert response.status_code == 202
 
     sign_in(client)
-    dashboard = client.get("/")
+    dashboard = client.get("/app/analytics")
 
     assert dashboard.status_code == 200
     assert "0 / 0 events" in dashboard.text
@@ -368,7 +331,7 @@ def test_error_rate_excludes_future_events_in_next_calendar_day(client, monkeypa
 def test_line_chart_renders_points_for_all_days(client: TestClient):
     assert post_event(client, "start").status_code == 202
     sign_in(client)
-    dashboard = client.get("/?days=7")
+    dashboard = client.get("/app/analytics?days=7")
     assert dashboard.status_code == 200
     # 1 active chart (start_chart) with 7 daily points renders 7 circle elements.
     assert dashboard.text.count('<circle class="chart-point"') == 7

@@ -1,0 +1,256 @@
+{% extends "app/base.html" %}
+{% block title %}{{ t("nav.analytics") }}{% endblock %}
+{% block content %}
+<h1>{{ t("nav.analytics") }}</h1>
+    <section class="bot-grid" aria-label="Bot status">
+      {% for bot in bot_cards %}
+      <article class="panel bot-card">
+        <div class="card-heading">
+          <h2>{{ bot.bot_id }}</h2>
+          <span class="status status-{{ bot.status }}"><span></span>{{ bot.status }}</span>
+        </div>
+        <dl class="status-details">
+          <div><dt>{{ t("b.heartbeat") }}</dt><dd>{{ bot.heartbeat }}</dd></div>
+          <div><dt>{{ t("b.last_event") }}</dt><dd>{{ bot.last_event }}</dd></div>
+        </dl>
+      </article>
+      {% endfor %}
+    </section>
+
+    <section class="panel filters">
+      <form method="get" action="/app/analytics">
+        <label for="bot">{{ t("b.bot") }}</label>
+        <select id="bot" name="bot">
+          <option value="all" {% if selected_bot == "all" %}selected{% endif %}>{{ t("b.all_bots") }}</option>
+          {% for bot_id in bots %}
+          <option value="{{ bot_id }}" {% if selected_bot == bot_id %}selected{% endif %}>{{ bot_id }}</option>
+          {% endfor %}
+        </select>
+        <label for="days">{{ t("b.period") }}</label>
+        <select id="days" name="days">
+          <option value="7" {% if selected_days == 7 %}selected{% endif %}>{{ t("b.days7") }}</option>
+          <option value="30" {% if selected_days == 30 %}selected{% endif %}>{{ t("b.days30") }}</option>
+        </select>
+        <button type="submit">{{ t("b.apply") }}</button>
+        <label class="auto-refresh"><input type="checkbox" id="auto-refresh" checked> {{ t("b.refresh") }}</label>
+        <span class="muted timezone-label">{{ t("b.timezone") }}: {{ timezone }}</span>
+      </form>
+    </section>
+
+    <section class="metric-grid" aria-label="Summary metrics">
+      <article class="panel metric"><span>{{ t("b.starts") }}</span><strong>{{ total_starts }}</strong></article>
+      <article class="panel metric"><span>{{ t("b.errors") }}</span><strong>{{ total_errors }}</strong></article>
+      <article class="panel metric {% if error_rate is not none and error_rate >= 5 %}metric-alert{% endif %}">
+        <span>{{ t("b.error_rate") }}</span>
+        <span class="metric-value">{% if error_rate is not none %}{{ "%.1f"|format(error_rate) }}%{% else %}—{% endif %}</span>
+        <small>{{ total_errors }} / {{ total_activity_events }} {{ t("b.events") }}</small>
+      </article>
+      <article class="panel metric"><span>{{ t("b.messages") }}</span><strong>{{ total_messages }}</strong></article>
+    </section>
+
+    <section class="panel activity-panel">
+      <div class="panel-heading">
+        <div><p class="eyebrow">{{ t("b.eyebrow") }}</p><h2>{{ t("b.engagement") }}</h2></div>
+        <span class="muted">{{ t("b.cohort_window") }}</span>
+      </div>
+      <div class="activity-kpis">
+        <article class="activity-kpi activity-rate">
+          <span>{{ t("b.mature_rate") }}</span>
+          {% if activity.mature.rate is not none %}
+          <strong>{{ "%.1f"|format(activity.mature.rate) }}%</strong>
+          {% else %}
+          <strong>—</strong>
+          {% endif %}
+          <small>{{ activity.mature.activated }} {{ t("b.active") }} / {{ activity.mature.started }} {{ t("b.started") }}</small>
+        </article>
+        <article class="activity-kpi">
+          <span>{{ t("b.start_only") }}</span>
+          <strong>{{ activity.mature.start_only }}</strong>
+          <small>{{ t("b.mature_note") }}</small>
+        </article>
+        <article class="activity-kpi activity-provisional">
+          <span>{{ t("b.provisional") }}</span>
+          <strong>
+            {% if activity.provisional.rate is not none %}
+            {{ "%.1f"|format(activity.provisional.rate) }}%
+            {% else %}
+            —
+            {% endif %}
+          </strong>
+          <small>{{ activity.provisional.activated }} {{ t("b.active_so_far") }} / {{ activity.provisional.started }} {{ t("b.started") }}</small>
+        </article>
+      </div>
+      <div class="activity-breakdown">
+        <span>{{ t("b.command_users") }}: <strong>{{ activity.mature.command_users }}</strong></span>
+        <span>{{ t("b.button_users") }}: <strong>{{ activity.mature.button_users }}</strong></span>
+        <span class="muted">{{ t("b.overlap") }}</span>
+      </div>
+      <div class="activity-chart-grid">
+        <article class="activity-chart-card">
+          <div class="panel-heading"><div><p class="eyebrow">{{ t("b.engagement") }}</p><h3>{{ t("b.activation") }}</h3></div></div>
+          {% set chart = activity_chart %}
+          {% include "app/line_chart.html" with context %}
+          <p class="chart-note">{{ t("b.activation_note") }}</p>
+        </article>
+        <article class="activity-chart-card">
+          <div class="panel-heading"><div><p class="eyebrow">{{ t("b.bot") }}</p><h3>{{ t("b.by_bot") }}</h3></div></div>
+          {% if activity_bars %}
+          <div class="bars">
+            {% for item in activity_bars %}
+            <div class="bar-row">
+              <span class="bar-label">{{ item.label }}</span>
+              <div class="bar-track"><span style="width: {{ item.width }}%"></span></div>
+              <strong>{{ "%.1f"|format(item.value) }}%</strong>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="empty-state">{{ t("b.no_cohorts") }}</p>
+          {% endif %}
+        </article>
+      </div>
+      <p class="chart-note">{{ t("b.sum_note") }}</p>
+    </section>
+
+    <section class="panel activity-panel">
+      <div class="panel-heading">
+        <div><p class="eyebrow">{{ t("b.eyebrow") }}</p><h2>{{ t("b.active_users") }}</h2></div>
+        <span class="muted">{{ t("b.dedup") }}</span>
+      </div>
+      <div class="activity-kpis">
+        <article class="activity-kpi">
+          <span>DAU</span>
+          <strong>{{ activity.active_users.dau }}</strong>
+          <small>{{ t("b.today") }}</small>
+        </article>
+        <article class="activity-kpi">
+          <span>WAU</span>
+          <strong>{{ activity.active_users.wau }}</strong>
+          <small>{{ t("b.rolling7") }}</small>
+        </article>
+        <article class="activity-kpi">
+          <span>MAU</span>
+          <strong>{{ activity.active_users.mau }}</strong>
+          <small>{{ t("b.rolling30") }}</small>
+        </article>
+      </div>
+      <div class="activity-chart-grid">
+        <article class="activity-chart-card">
+          <div class="panel-heading">
+            <div><h3>{{ t("b.d1") }}</h3></div>
+          </div>
+          {% set chart = retention_d1_chart %}
+          {% include "app/line_chart.html" with context %}
+          <p class="chart-note">{{ t("b.d1_note") }}</p>
+        </article>
+        <article class="activity-chart-card">
+          <div class="panel-heading">
+            <div><h3>{{ t("b.d7") }}</h3></div>
+          </div>
+          {% set chart = retention_d7_chart %}
+          {% include "app/line_chart.html" with context %}
+          <p class="chart-note">{{ t("b.d7_note") }}</p>
+        </article>
+      </div>
+      {% set retention_rows = activity.retention_daily|selectattr("d1.started", "gt", 0)|list %}
+      {% if retention_rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>{{ t("b.start_date") }}</th><th>{{ t("b.d1_cohort") }}</th><th>{{ t("b.d7_cohort") }}</th></tr>
+          </thead>
+          <tbody>
+            {% for row in retention_rows %}
+            <tr>
+              <td>{{ row.label }}</td>
+              <td>
+                {% if row.d1.started %}
+                {{ row.d1.returned }} / {{ row.d1.started }} ({{ "%.1f"|format(row.d1.rate) }}%)
+                {% else %}—{% endif %}
+              </td>
+              <td>
+                {% if row.d7.started %}
+                {{ row.d7.returned }} / {{ row.d7.started }} ({{ "%.1f"|format(row.d7.rate) }}%)
+                {% else %}—{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty-state">{{ t("b.no_retention") }}</p>
+      {% endif %}
+      <p class="chart-note">{{ t("b.d30_note") }}</p>
+    </section>
+
+    <section class="chart-grid">
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><h2>{{ t("b.starts") }}</h2></div></div>
+        {% set chart = start_chart %}
+        {% include "app/line_chart.html" with context %}
+      </article>
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><h2>{{ t("b.errors") }}</h2></div></div>
+        {% set chart = error_chart %}
+        {% include "app/line_chart.html" with context %}
+        {% if error_types %}
+        <div class="error-types">
+          {% for error_type, count in error_types %}
+          <span>{{ error_type }} <strong>{{ count }}</strong></span>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </article>
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><h2>{{ t("b.inbound") }}</h2></div></div>
+        {% set chart = inbound_chart %}
+        {% include "app/line_chart.html" with context %}
+      </article>
+      <article class="panel chart-panel">
+        <div class="panel-heading"><div><h2>{{ t("b.outbound") }}</h2></div></div>
+        {% set chart = outbound_chart %}
+        {% include "app/line_chart.html" with context %}
+      </article>
+    </section>
+
+    <section class="lower-grid">
+      <article class="panel">
+        <div class="panel-heading"><div><h2>{{ t("b.starts_by_bot") }}</h2></div></div>
+        <div class="bars">
+          {% for item in bot_bars %}
+          <div class="bar-row">
+            <span class="bar-label">{{ item.label }}</span>
+            <div class="bar-track"><span style="width: {{ item.width }}%"></span></div>
+            <strong>{{ item.value }}</strong>
+          </div>
+          {% endfor %}
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-heading"><div><h2>{{ t("b.recent") }}</h2></div></div>
+        {% if recent_events %}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>{{ t("b.time") }}</th><th>{{ t("b.bot") }}</th><th>{{ t("b.event") }}</th><th>{{ t("b.details") }}</th></tr></thead>
+            <tbody>
+              {% for event in recent_events %}
+              <tr>
+                <td>{{ event.time }}</td>
+                <td>{{ event.bot_id }}</td>
+                <td><span class="event-type event-{{ event.event_type }}">{{ event.event_type }}</span></td>
+                <td>{{ event.error_type or "—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty-state">{{ t("b.no_selection") }}</p>
+        {% endif %}
+      </article>
+    </section>
+    <p class="footnote">{{ t("b.privacy") }}</p>
+{% endblock %}
+{% block scripts %}<script src="/static/analytics.js" defer></script>{% endblock %}

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 
 def line_chart(
     values: Sequence[tuple[str, int | float]],
     *,
-    max_scale: int | float | None = None,
+    max_scale: float | None = None,
     has_data: bool | None = None,
 ) -> dict[str, object]:
     if not values:
@@ -56,7 +56,7 @@ def line_chart(
 def comparison_bars(
     values: Sequence[tuple[str, int | float]],
     *,
-    max_scale: int | float | None = None,
+    max_scale: float | None = None,
 ) -> list[dict[str, object]]:
     maximum = max_scale or max((value for _, value in values), default=0)
     return [

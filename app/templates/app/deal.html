@@ -1,0 +1,22 @@
+{% extends "app/base.html" %}
+{% import "app/macros.html" as m %}
+{% block title %}{{ deal.title }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ deal.title }}</h1><a href="/app/deals">← {{ t("nav.deals") }}</a></div>
+<section class="panel pad">
+  <form method="post" action="/app/deals/{{ deal.id }}" class="form-grid">
+    {{ m.csrf(csrf_token) }}
+    {% include "app/deal_fields.html" %}
+    <button type="submit">{{ t("a.save") }}</button>
+  </form>
+  {% if user.is_admin %}
+  <details class="danger">
+    <summary>{{ t("a.delete") }}</summary>
+    <form method="post" action="/app/deals/{{ deal.id }}/delete">
+      {{ m.csrf(csrf_token) }}
+      <button class="button-danger" type="submit">{{ t("a.confirm_delete") }}</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endblock %}

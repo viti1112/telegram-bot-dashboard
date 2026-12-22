@@ -1,0 +1,19 @@
+{% macro csrf(token) %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endmacro %}
+
+{% macro field(label, name, value="", type="text", required=false, maxlength=200) %}
+<label class="field"><span>{{ label }}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}" maxlength="{{ maxlength }}" {% if required %}required{% endif %}>
+</label>
+{% endmacro %}
+
+{% macro select(label, name, options, selected=none, blank=none) %}
+<label class="field"><span>{{ label }}</span>
+  <select name="{{ name }}">
+    {% if blank is not none %}<option value="">{{ blank }}</option>{% endif %}
+    {% for value, text in options %}
+    <option value="{{ value }}" {% if value == selected %}selected{% endif %}>{{ text }}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endmacro %}
+

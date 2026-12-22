@@ -1,0 +1,28 @@
+{% extends "site/base.html" %}
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>{{ page.h1 }}</h1>
+    <p class="lead">{{ page.lead }}</p>
+    <p class="actions">
+      <a class="button" href="/{{ lang }}/demo">{{ c.cta }}</a>
+      <a href="/{{ lang }}/features">{{ c.nav.features }} →</a>
+    </p>
+  </div>
+  <ol class="steps" aria-label="{{ c.steps_title }}">
+    {% for step in c.steps %}<li>{{ step }}</li>{% endfor %}
+  </ol>
+</section>
+<section aria-labelledby="features-heading">
+  <h2 id="features-heading">{{ c.pages.features.h1 }}</h2>
+  <div class="features">
+    {% for heading, text in c.features %}<article><h3>{{ heading }}</h3><p>{{ text }}</p></article>{% endfor %}
+  </div>
+</section>
+<section class="faq" aria-labelledby="faq-heading">
+  <h2 id="faq-heading">{{ c.faq_title }}</h2>
+  {% for question, answer in c.faq %}
+  <details><summary>{{ question }}</summary><p>{{ answer }}</p></details>
+  {% endfor %}
+</section>
+{% endblock %}

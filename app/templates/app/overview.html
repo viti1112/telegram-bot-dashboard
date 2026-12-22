@@ -1,0 +1,33 @@
+{% extends "app/base.html" %}
+{% block title %}{{ t("nav.overview") }}{% endblock %}
+{% block content %}
+<h1>{{ t("nav.overview") }}</h1>
+<section class="metric-grid">
+  <article class="panel metric"><span>{{ t("o.contacts") }}</span><strong>{{ contact_count }}</strong></article>
+  <article class="panel metric"><span>{{ t("o.new_leads") }}</span><strong>{{ new_count }}</strong></article>
+  <article class="panel metric"><span>{{ t("o.open_value") }}</span>
+    {% for currency, total in open_value %}<strong>{{ total|money(currency) }}</strong>{% else %}<strong>0</strong>{% endfor %}
+  </article>
+  <article class="panel metric {% if overdue_count %}metric-alert{% endif %}"><span>{{ t("o.overdue") }}</span><span class="metric-value">{{ overdue_count }}</span></article>
+</section>
+<div class="split">
+  <section class="panel pad">
+    <h2>{{ t("o.latest") }}</h2>
+    <ul class="list">
+      {% for contact in latest %}
+      <li><a href="/app/contacts/{{ contact.id }}">{{ contact.name }}</a><span class="muted">{{ contact.source }}</span></li>
+      {% else %}<li class="muted">{{ t("empty") }}</li>{% endfor %}
+    </ul>
+  </section>
+  <section class="panel pad">
+    <h2>{{ t("o.my_tasks") }}</h2>
+    <ul class="list">
+      {% for task in my_tasks %}
+      <li {% if task.due_date and task.due_date < today %}class="is-overdue"{% endif %}>
+        <a href="/app/tasks">{{ task.title }}</a><span class="muted">{{ task.due_date or "" }}</span>
+      </li>
+      {% else %}<li class="muted">{{ t("empty") }}</li>{% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

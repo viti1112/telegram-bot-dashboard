@@ -1,0 +1,34 @@
+{% extends "app/base.html" %}
+{% import "app/macros.html" as m %}
+{% block title %}{{ t("nav.team") }}{% endblock %}
+{% block content %}
+<h1>{{ t("nav.team") }}</h1>
+<details class="panel pad" {% if error %}open{% endif %}>
+  <summary>{{ t("team.new") }}</summary>
+  <form method="post" action="/app/team" class="form-grid" autocomplete="off">
+    {{ m.csrf(csrf_token) }}
+    {{ m.field(t("login.username"), "username", required=true, maxlength=64) }}
+    {{ m.field(t("f.name"), "name", required=true, maxlength=120) }}
+    {{ m.field(t("f.password"), "password", type="password", required=true) }}
+    <label class="field"><span>{{ t("f.role") }}</span>
+      <select name="role">{% for role in roles|reverse %}<option value="{{ role }}">{{ t("role." ~ role) }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit">{{ t("a.add") }}</button>
+  </form>
+</details>
+{% for member in members %}
+<section class="panel pad">
+  <h2>{{ member.username }}</h2>
+  <form method="post" action="/app/team/{{ member.id }}" class="form-grid">
+    {{ m.csrf(csrf_token) }}
+    {{ m.field(t("f.name"), "name", member.name, required=true, maxlength=120) }}
+    <label class="field"><span>{{ t("f.role") }}</span>
+      <select name="role">{% for role in roles %}<option value="{{ role }}" {% if role == member.role %}selected{% endif %}>{{ t("role." ~ role) }}</option>{% endfor %}</select>
+    </label>
+    {{ m.field(t("f.new_password"), "password", type="password") }}
+    <label class="check"><input type="checkbox" name="is_active" value="true" {% if member.is_active %}checked{% endif %}> {{ t("f.active") }}</label>
+    <button type="submit">{{ t("a.save") }}</button>
+  </form>
+</section>
+{% endfor %}
+{% endblock %}

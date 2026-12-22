@@ -1,10 +1,19 @@
-# Telegram Bot Dashboard
+# BotCRM — CRM for Telegram bots
 
-A self-hosted dashboard for Telegram bot health and aggregate activity. It
-provides bot status cards, `/start`-to-activity conversion, DAU/WAU/MAU,
-D1/D7 retention, message charts, error counts, and a recent-event feed. The
-intended telemetry format uses per-bot HMAC pseudonyms, never raw Telegram IDs,
-usernames, or message contents.
+A self-hosted CRM for a team that sells through Telegram, with a public
+landing page in Russian and English.
+
+| Address | What is there |
+| --- | --- |
+| `/ru`, `/en` | Public site: home, features, demo request, privacy |
+| `/app` | CRM: overview, contacts, deals pipeline, tasks, team |
+| `/app/analytics` | Bot health, conversion, DAU/WAU/MAU, retention, errors |
+| `/api/events` | Pseudonymous bot telemetry |
+| `/api/leads` | Contact details a person chose to share with a bot |
+
+Analytics events still use per-bot HMAC pseudonyms only. **CRM contacts are
+personal data**: they are stored only when a person submits the website form or
+shares their details with a bot, and they are not expired automatically.
 
 ## Run with Docker Compose
 
@@ -24,14 +33,20 @@ usernames, or message contents.
    docker compose up --build -d
    ```
 
-5. Open `http://127.0.0.1:8000` and sign in with the configured administrator
-   credentials.
+5. Open `http://127.0.0.1:8000/login` and sign in with `ADMIN_USERNAME` and
+   `ADMIN_PASSWORD`.
 
 By default, the dashboard binds to localhost. To expose it on a server, put it
 behind a TLS-terminating reverse proxy, set `COOKIE_SECURE=true`, and configure
 the bind address and firewall deliberately. Set `FORWARDED_ALLOW_IPS` to the
 exact proxy addresses so login throttling can use the forwarded client address;
-do not trust arbitrary forwarded headers. For a trusted home LAN, set
+do not trust arbitrary forwarded headers.
+With a reverse proxy on the Docker host, the container usually sees the Docker
+gateway address (for example `172.18.0.1`), not `127.0.0.1`. Find it with
+`docker compose exec app python -c "print(open('/proc/net/route').read())"` or
+`docker network inspect`, and put that address in `FORWARDED_ALLOW_IPS`.
+Otherwise all visitors share one rate limit, and a few bad sign-ins or demo
+requests block everyone. Add request limits in the proxy as well. For a trusted home LAN, set
 `DASHBOARD_BIND=0.0.0.0` only if you intend to expose it there.
 Login throttling allows five failed attempts per client in a 15-minute window.
 It is process-local; for multiple workers or replicas, also configure rate
@@ -39,6 +54,37 @@ limiting at the trusted reverse proxy.
 
 `docker compose down` preserves the PostgreSQL volume. To remove the database
 volume as well, use `docker compose down -v`.
+
+## Users and roles
+
+On an empty database the first administrator is created from `ADMIN_USERNAME`
+and `ADMIN_PASSWORD`. After that, accounts and passwords are managed on
+`/app/team`; changing the environment variables has no effect on them.
+Managers work with contacts, deals and tasks. Only administrators manage the
+team and delete contacts or deals. Signing out, deactivating a user or changing
+their role or password ends all of their sessions.
+
+## Search engines
+
+Set `PUBLIC_BASE_URL` to the real HTTPS address before publishing: canonical
+links, `hreflang`, `sitemap.xml` and structured data are built from it. Then add
+the sitemap in Google Search Console and Yandex Webmaster. CRM pages are
+excluded from indexing.
+
+## Send leads from a bot
+
+Call this only after the person has agreed to be contacted. Reuse `lead_id`
+(a UUID) on retries. At least one of `email`, `phone` or `telegram_username`
+is required.
+
+```sh
+curl -X POST http://127.0.0.1:8000/api/leads \
+  -H "Authorization: Bearer $BOT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"lead_id":"3c0a3c6e-6c4a-4f2a-9a57-0b9a2f1f7a11","bot_id":"bot-a",
+       "name":"Ivan","telegram_username":"ivan_example",
+       "message":"Need a quote","consent":true}'
+```
 
 ## Send bot events
 
@@ -93,9 +139,6 @@ first `/start`; D7 counts activity from day 7 to day 8. Only fully observed
 cohorts enter those rates. DAU uses the configured local calendar day; WAU and
 MAU use rolling 7- and 30-day windows. D30 retention is omitted to preserve
 the 30-day event retention limit.
-The initial version uses one shared administrator login for the team; it does
-not provide per-admin accounts or audit trails.
-
 ## Development
 
 ```sh

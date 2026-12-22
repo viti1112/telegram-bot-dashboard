@@ -1,0 +1,6 @@
+{{ m.field(t("f.name"), "name", contact.name if contact else "", required=true, maxlength=120) }}
+{{ m.field(t("f.company"), "company", contact.company if contact else "", maxlength=120) }}
+{{ m.field(t("f.email"), "email", contact.email if contact else "", type="email") }}
+{{ m.field(t("f.phone"), "phone", contact.phone if contact else "", type="tel", maxlength=30) }}
+{{ m.field(t("f.telegram"), "telegram_username", contact.telegram_username if contact else "", maxlength=33) }}
+{{ m.field(t("f.tags"), "tags", contact.tags if contact else "") }}
