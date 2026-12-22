@@ -149,7 +149,7 @@ def test_legacy_event_table_gets_additive_schema_migration():
                 bot_id VARCHAR(64) NOT NULL,
                 event_type VARCHAR(16) NOT NULL,
                 error_type VARCHAR(80),
-                occurred_at DATETIME NOT NULL
+                occurred_at TIMESTAMP NOT NULL
             )
             """
         )
