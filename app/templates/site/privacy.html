@@ -1,0 +1,11 @@
+{% extends "site/base.html" %}
+{% block content %}
+<article class="narrow">
+  <h1>{{ page.h1 }}</h1>
+  <p class="lead">{{ page.lead }}</p>
+  {% for heading, text in c.privacy %}<h2>{{ heading }}</h2><p>{{ text }}</p>{% endfor %}
+  {% if contact_email %}
+  <h2>{{ c.contact }}</h2><p><a href="mailto:{{ contact_email }}">{{ contact_email }}</a></p>
+  {% endif %}
+</article>
+{% endblock %}

@@ -1,0 +1,15 @@
+{{ m.field(t("f.title"), "title", deal.title if deal else "", required=true, maxlength=160) }}
+<label class="field"><span>{{ t("f.contact") }}</span>
+  <select name="contact_id"><option value="">{{ t("none") }}</option>{% for c in contacts %}<option value="{{ c.id }}" {% if deal and c.id == deal.contact_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+</label>
+{{ m.field(t("f.amount"), "amount", "%.2f"|format(deal.amount_cents / 100) if deal else "", maxlength=20) }}
+<label class="field"><span>{{ t("f.currency") }}</span>
+  <select name="currency">{% for value in currencies %}<option {% if deal and value == deal.currency %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
+</label>
+<label class="field"><span>{{ t("f.stage") }}</span>
+  <select name="stage">{% for value in stages %}<option value="{{ value }}" {% if deal and value == deal.stage %}selected{% endif %}>{{ t("stage." ~ value) }}</option>{% endfor %}</select>
+</label>
+<label class="field"><span>{{ t("f.owner") }}</span>
+  <select name="owner_id"><option value="">{{ t("none") }}</option>{% for member in users %}<option value="{{ member.id }}" {% if deal and member.id == deal.owner_id %}selected{% endif %}>{{ member.name }}</option>{% endfor %}</select>
+</label>
+{{ m.field(t("f.close"), "expected_close", deal.expected_close if deal else "", type="date") }}

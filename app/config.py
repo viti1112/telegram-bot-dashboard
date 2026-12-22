@@ -6,7 +6,6 @@ import re
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-
 BOT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -19,6 +18,9 @@ class Settings:
     bot_tokens: dict[str, str]
     display_timezone: str = "UTC"
     cookie_secure: bool = True
+    public_base_url: str = "http://localhost:8000"
+    site_name: str = "BotCRM"
+    contact_email: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -48,6 +50,11 @@ class Settings:
             bot_tokens=bot_tokens,
             display_timezone=os.getenv("DISPLAY_TIMEZONE", "UTC"),
             cookie_secure=cookie_secure == "true",
+            public_base_url=os.getenv(
+                "PUBLIC_BASE_URL", "http://localhost:8000"
+            ).rstrip("/"),
+            site_name=os.getenv("SITE_NAME", "BotCRM").strip() or "BotCRM",
+            contact_email=os.getenv("CONTACT_EMAIL", "").strip(),
         )
 
     def validate(self) -> None:
@@ -55,6 +62,8 @@ class Settings:
             raise ValueError("DATABASE_URL must not be empty")
         if not self.admin_username or len(self.admin_password) < 12:
             raise ValueError("Set ADMIN_USERNAME and an ADMIN_PASSWORD of 12+ characters")
+        if len(self.admin_username) > 64:
+            raise ValueError("ADMIN_USERNAME must be at most 64 characters")
         if len(self.session_secret) < 32:
             raise ValueError("SESSION_SECRET must contain at least 32 characters")
         if not self.bot_tokens:
@@ -64,6 +73,8 @@ class Settings:
                 raise ValueError(f"Invalid bot ID: {bot_id!r}")
             if len(token) < 32:
                 raise ValueError(f"Token for bot {bot_id!r} must contain 32+ characters")
+        if not self.public_base_url.startswith(("http://", "https://")):
+            raise ValueError("PUBLIC_BASE_URL must start with http:// or https://")
         try:
             ZoneInfo(self.display_timezone)
         except ZoneInfoNotFoundError as exc:

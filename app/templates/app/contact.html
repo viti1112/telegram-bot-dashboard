@@ -1,0 +1,54 @@
+{% extends "app/base.html" %}
+{% import "app/macros.html" as m %}
+{% block title %}{{ contact.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ contact.name }}</h1>
+  <span class="muted">{{ contact.source }} · {{ contact.created_at.strftime("%Y-%m-%d") }}{% if contact.consent_at %} · {{ t("c.consent") }}{% endif %}</span>
+</div>
+<div class="split">
+  <section class="panel pad">
+    <form method="post" action="/app/contacts/{{ contact.id }}" class="form-grid">
+      {{ m.csrf(csrf_token) }}
+      {% include "app/contact_fields.html" %}
+      <label class="field"><span>{{ t("f.status") }}</span>
+        <select name="status">{% for value in statuses %}<option value="{{ value }}" {% if value == contact.status %}selected{% endif %}>{{ t("status." ~ value) }}</option>{% endfor %}</select>
+      </label>
+      <label class="field"><span>{{ t("f.owner") }}</span>
+        <select name="owner_id"><option value="">{{ t("none") }}</option>{% for member in users %}<option value="{{ member.id }}" {% if member.id == contact.owner_id %}selected{% endif %}>{{ member.name }}</option>{% endfor %}</select>
+      </label>
+      <button type="submit">{{ t("a.save") }}</button>
+    </form>
+    {% if deals %}
+    <h2>{{ t("nav.deals") }}</h2>
+    <ul class="list">{% for deal in deals %}<li><a href="/app/deals/{{ deal.id }}">{{ deal.title }}</a><span class="muted">{{ t("stage." ~ deal.stage) }} · {{ deal.amount_cents|money(deal.currency) }}</span></li>{% endfor %}</ul>
+    {% endif %}
+    {% if user.is_admin %}
+    <details class="danger">
+      <summary>{{ t("a.delete") }}</summary>
+      <form method="post" action="/app/contacts/{{ contact.id }}/delete">
+        {{ m.csrf(csrf_token) }}
+        <button class="button-danger" type="submit">{{ t("a.confirm_delete") }}</button>
+      </form>
+    </details>
+    {% endif %}
+  </section>
+  <section class="panel pad">
+    <h2>{{ t("c.history") }}</h2>
+    <form method="post" action="/app/contacts/{{ contact.id }}/notes" class="form-stack">
+      {{ m.csrf(csrf_token) }}
+      <select name="kind" aria-label="{{ t('c.kind') }}">{% for kind in kinds %}<option value="{{ kind }}">{{ t("kind." ~ kind) }}</option>{% endfor %}</select>
+      <textarea name="body" rows="3" maxlength="4000" required aria-label="{{ t('c.note') }}"></textarea>
+      <button type="submit">{{ t("a.add") }}</button>
+    </form>
+    <ul class="timeline">
+      {% for item in activities %}
+      <li>
+        <p class="muted">{{ t("kind." ~ item.kind) }} · {{ item.created_at.strftime("%Y-%m-%d %H:%M") }} UTC{% if item.author %} · {{ item.author.name }}{% endif %}</p>
+        <p class="pre">{{ item.body }}</p>
+      </li>
+      {% else %}<li class="muted">{{ t("empty") }}</li>{% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "app/base.html" %}
+{% import "app/macros.html" as m %}
+{% block title %}{{ t("nav.tasks") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ t("nav.tasks") }}</h1>
+  <nav class="tabs">
+    {% for value, key in [("open", "t.open"), ("mine", "t.mine"), ("done", "t.completed")] %}
+    <a href="/app/tasks?show={{ value }}" {% if show == value %}aria-current="page"{% endif %}>{{ t(key) }}</a>
+    {% endfor %}
+  </nav>
+</div>
+<details class="panel pad" {% if error %}open{% endif %}>
+  <summary>{{ t("t.new") }}</summary>
+  <form method="post" action="/app/tasks" class="form-grid">
+    {{ m.csrf(csrf_token) }}
+    {{ m.field(t("f.title"), "title", required=true) }}
+    {{ m.field(t("f.due"), "due_date", type="date") }}
+    <label class="field"><span>{{ t("f.owner") }}</span>
+      <select name="assignee_id">{% for member in users %}<option value="{{ member.id }}" {% if member.id == user.id %}selected{% endif %}>{{ member.name }}</option>{% endfor %}</select>
+    </label>
+    <label class="field"><span>{{ t("f.contact") }}</span>
+      <select name="contact_id"><option value="">{{ t("none") }}</option>{% for c in contacts %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit">{{ t("a.add") }}</button>
+  </form>
+</details>
+<section class="panel pad">
+  <ul class="list">
+    {% for task in tasks %}
+    {% set overdue = not task.done_at and task.due_date and task.due_date < today %}
+    <li {% if overdue %}class="is-overdue"{% endif %}>
+      <span>
+        <strong>{{ task.title }}</strong>
+        <small class="muted">
+          {{ task.due_date or "" }}{% if overdue %} · {{ t("t.overdue") }}{% endif %}
+          {% if task.assignee %} · {{ task.assignee.name }}{% endif %}
+          {% if task.contact %} · <a href="/app/contacts/{{ task.contact.id }}">{{ task.contact.name }}</a>{% endif %}
+        </small>
+      </span>
+      <span class="row">
+        <form method="post" action="/app/tasks/{{ task.id }}/toggle">{{ m.csrf(csrf_token) }}<button type="submit">{{ t("a.reopen" if task.done_at else "a.done") }}</button></form>
+        <form method="post" action="/app/tasks/{{ task.id }}/delete">{{ m.csrf(csrf_token) }}<button class="button-secondary" type="submit">{{ t("a.delete") }}</button></form>
+      </span>
+    </li>
+    {% else %}<li class="muted">{{ t("empty") }}</li>{% endfor %}
+  </ul>
+</section>
+{% endblock %}

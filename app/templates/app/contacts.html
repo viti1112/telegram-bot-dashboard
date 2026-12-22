@@ -1,0 +1,50 @@
+{% extends "app/base.html" %}
+{% import "app/macros.html" as m %}
+{% block title %}{{ t("nav.contacts") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ t("nav.contacts") }} <span class="muted">{{ total }}</span></h1>
+  <a class="button button-secondary" href="/app/contacts.csv">{{ t("a.export") }}</a>
+</div>
+<details class="panel pad" {% if error %}open{% endif %}>
+  <summary>{{ t("c.new") }}</summary>
+  <form method="post" action="/app/contacts" class="form-grid">
+    {{ m.csrf(csrf_token) }}
+    {% set contact = none %}
+    {% include "app/contact_fields.html" %}
+    <button type="submit">{{ t("a.add") }}</button>
+  </form>
+</details>
+<form method="get" action="/app/contacts" class="panel pad toolbar">
+  <input type="search" name="q" value="{{ q }}" maxlength="100" aria-label="{{ t('a.search') }}">
+  <select name="status" aria-label="{{ t('f.status') }}">
+    <option value="">{{ t("c.all") }}</option>
+    {% for value in statuses %}<option value="{{ value }}" {% if value == status %}selected{% endif %}>{{ t("status." ~ value) }}</option>{% endfor %}
+  </select>
+  <button type="submit">{{ t("a.search") }}</button>
+</form>
+<section class="panel pad table-wrap">
+  <table>
+    <thead><tr><th>{{ t("f.name") }}</th><th>{{ t("f.company") }}</th><th>{{ t("f.email") }}</th><th>{{ t("f.phone") }}</th><th>{{ t("f.status") }}</th><th>{{ t("f.source") }}</th></tr></thead>
+    <tbody>
+      {% for c in contacts %}
+      <tr>
+        <td><a href="/app/contacts/{{ c.id }}">{{ c.name }}</a></td>
+        <td>{{ c.company }}</td><td>{{ c.email }}</td><td>{{ c.phone }}</td>
+        <td><span class="badge badge-{{ c.status }}">{{ t("status." ~ c.status) }}</span></td>
+        <td class="muted">{{ c.source }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty-state">{{ t("empty") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="?q={{ q|urlencode }}&status={{ status|urlencode }}&page={{ page - 1 }}">← {{ t("prev") }}</a>{% endif %}
+  <span class="muted">{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="?q={{ q|urlencode }}&status={{ status|urlencode }}&page={{ page + 1 }}">{{ t("next") }} →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

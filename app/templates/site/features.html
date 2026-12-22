@@ -1,0 +1,13 @@
+{% extends "site/base.html" %}
+{% block content %}
+<h1>{{ page.h1 }}</h1>
+<p class="lead">{{ page.lead }}</p>
+<div class="features">
+  {% for heading, text in c.features %}<article><h2>{{ heading }}</h2><p>{{ text }}</p></article>{% endfor %}
+</div>
+<section>
+  <h2>{{ c.steps_title }}</h2>
+  <ol class="steps">{% for step in c.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+  <p><a class="button" href="/{{ lang }}/demo">{{ c.cta }}</a></p>
+</section>
+{% endblock %}

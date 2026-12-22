@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import defaultdict
-from datetime import UTC, date, datetime, time as datetime_time, timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import time as datetime_time
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Event
-
 
 RETENTION_DAYS = 30
 ACTIVITY_WINDOW = timedelta(days=7)
